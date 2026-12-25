@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ocrustar IR Controller</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#fff; --ink:#0f172a; --muted:#475569; --line:#e2e8f0; --accent:#0369a1; --ok:#15803d; --warn:#b45309; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--ink); }
+    header { position:sticky; top:0; background:#fff; border-bottom:1px solid var(--line); padding:12px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; z-index:10; }
+    h1 { font-size:16px; margin:0; font-weight:700; }
+    main { max-width:960px; margin:0 auto; padding:20px 16px 48px; }
+    .tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px; }
+    .tab { padding:8px 14px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); font-size:13px; font-weight:600; cursor:pointer; }
+    .tab.active { background:var(--ink); color:#fff; border-color:var(--ink); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
+    .btn-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px; }
+    .btn-tile { border:1px solid var(--line); border-radius:10px; background:#f8fafc; padding:12px; display:flex; flex-direction:column; gap:8px; }
+    .btn-send { background:var(--accent); color:#fff; border:none; border-radius:7px; padding:10px 8px; font-size:13px; font-weight:600; cursor:pointer; }
+    .btn-send:active { opacity:.85; }
+    .btn-learn { background:#fff; color:var(--ink); border:1px solid #cbd5e1; border-radius:7px; padding:6px 8px; font-size:11px; font-weight:600; cursor:pointer; }
+    .meta { font-size:11px; color:var(--muted); }
+    .status { font-size:12px; padding:8px 12px; border-radius:8px; background:#f1f5f9; color:var(--ink); margin-bottom:14px; }
+    form.row { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; align-items:end; }
+    label { display:block; font-size:11px; font-weight:600; color:var(--muted); margin-bottom:4px; }
+    input, select { width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:13px; }
+    button.primary { padding:9px 14px; background:var(--ink); color:#fff; border:none; border-radius:7px; font-size:13px; font-weight:600; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Ocrustar IR Controller</h1>
+    <span id="hw-status" class="meta">Checking USB IR hardware...</span>
+  </header>
+  <main>
+    <div id="toast" class="status" hidden></div>
+    <div id="tabs" class="tabs"></div>
+    <section id="device-panel" class="card"></section>
+    <section class="card">
+      <h2 style="font-size:14px;margin:0 0 12px">Add Custom Button (Auto-Exposed to Google Home)</h2>
+      <form id="add-btn-form" class="row">
+        <div><label>Button Label</label><input id="btn-label" placeholder="e.g. Bass Boost" required /></div>
+        <div><label>Group</label><select id="btn-group"><option value="audio">audio</option><option value="power">power</option><option value="volume">volume</option><option value="input">input</option><option value="speed">speed</option><option value="custom">custom</option></select></div>
+        <div><label>Action Hint</label><select id="btn-hint"><option value="CUSTOM">CUSTOM (Scene)</option><option value="POWER_ON">POWER_ON</option><option value="POWER_OFF">POWER_OFF</option><option value="POWER_TOGGLE">POWER_TOGGLE</option><option value="VOL_UP">VOL_UP</option><option value="VOL_DOWN">VOL_DOWN</option><option value="BASS_UP">BASS_UP</option><option value="BASS_DOWN">BASS_DOWN</option><option value="MUTE_TOGGLE">MUTE_TOGGLE</option></select></div>
+        <button class="primary" type="submit">Add Button</button>
+      </form>
+    </section>
+  </main>
+  <script>
+    let devices = [];
+    let activeId = null;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function notify(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.hidden = false;
+    }
+
+    async function loadHealth() {
+      const res = await fetch('/readyz').then(r => r.json());
+      const ir = res.ir_hardware || {};
+      const bt = res.bluetooth_future || {};
+      document.getElementById('hw-status').textContent =
+        `IR: ${ir.connected ? 'Connected' : 'Disconnected'} (${ir.driver_mode || 'unknown'}) · BT: ${bt.connected ? 'On' : 'Future'}`;
+    }
+
+    async function loadDevices() {
+      const data = await fetch('/api/v1/devices').then(r => r.json());
+      devices = data.devices || [];
+      if (!activeId && devices.length) activeId = devices[0].id;
+      render();
+    }
+
+    async function sendBtn(devId, slug, label) {
+      const r = await fetch(`/api/v1/devices/${encodeURIComponent(devId)}/buttons/${encodeURIComponent(slug)}/send`, { method: 'POST' });
+      const data = await r.json();
+      if (!r.ok) return notify('TX failed: ' + (data.detail || r.status));
+      notify(`Sent "${label}" (${data.latency_ms} ms${data.simulated ? ', mock mode' : ''})`);
+      loadDevices();
+    }
+
+    async function learnBtn(devId, slug, label) {
+      notify(`Listening 8 seconds — aim your physical remote at the IR dongle and press "${label}"...`);
+      const r = await fetch(`/api/v1/devices/${encodeURIComponent(devId)}/buttons/${encodeURIComponent(slug)}/learn`, { method: 'POST' });
+      const data = await r.json();
+      if (!r.ok) return notify('Learn failed: ' + (data.detail || r.status));
+      notify(`Learned "${label}" — QA ${data.quality_status.toUpperCase()} (${data.quality_score}/100)${data.simulated ? ' [mock]' : ''}`);
+      loadDevices();
+    }
+
+    function render() {
+      const tabsEl = document.getElementById('tabs');
+      tabsEl.innerHTML = devices.map(d =>
+        `<button class="tab ${d.id === activeId ? 'active' : ''}" onclick="activeId='${esc(d.id)}';render()">${esc(d.name)}</button>`
+      ).join('');
+
+      const dev = devices.find(d => d.id === activeId);
+      const panel = document.getElementById('device-panel');
+      if (!dev) { panel.textContent = 'No devices configured.'; return; }
+
+      panel.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+          <div>
+            <h2 style="margin:0;font-size:18px">${esc(dev.name)}</h2>
+            <div class="meta">${esc(dev.room)} · ${esc(dev.category)} · ${esc(dev.transport)} · ${dev.buttons.length} buttons exposed to Google Home</div>
+          </div>
+          <div class="meta" style="font-family:monospace">State: ${esc(JSON.stringify(dev.state))}</div>
+        </div>
+        <div class="btn-grid">
+          ${dev.buttons.map(b => `
+            <div class="btn-tile">
+              <button class="btn-send" onclick="sendBtn('${esc(dev.id)}','${esc(b.key_slug)}','${esc(b.label)}')">${esc(b.label)}</button>
+              <button class="btn-learn" onclick="learnBtn('${esc(dev.id)}','${esc(b.key_slug)}','${esc(b.label)}')">${b.learned ? 'Re-Learn IR' : 'Learn IR'}</button>
+              <span class="meta">${b.learned ? `Learned · QA ${b.quality_score}` : 'Ready to learn'}</span>
+            </div>
+          `).join('')}
+        </div>`;
+    }
+
+    document.getElementById('add-btn-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!activeId) return;
+      const label = document.getElementById('btn-label').value.trim();
+      const group_name = document.getElementById('btn-group').value;
+      const action_hint = document.getElementById('btn-hint').value;
+      const r = await fetch(`/api/v1/devices/${encodeURIComponent(activeId)}/buttons`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label, group_name, action_hint, expose_as_google_action: true }),
+      });
+      if (!r.ok) return notify('Could not add button.');
+      document.getElementById('btn-label').value = '';
+      notify(`Added "${label}" and exposed it to Google Home.`);
+      loadDevices();
+    });
+
+    loadHealth();
+    loadDevices();
+  </script>
+</body>
+</html>

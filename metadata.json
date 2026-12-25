@@ -1,0 +1,6 @@
+{
+  "name": "Ocrustar Studio",
+  "description": "Enterprise-grade Unified AI-Equipped IR Remote Platform workspace, signal codec lab, Google Home fulfillment simulator, and Proxmox LXC deployment kit for ElkSmart / Ocrustar USB-C IR blasters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

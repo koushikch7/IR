@@ -1,0 +1,28 @@
+# Extensible ElkSmart / Ocrustar USB registry (upstream-safe override layer)
+vendor_id: 0x045c
+
+supported_product_ids:
+  - 0x0134
+  - 0x0148
+  - 0x0195
+
+transceivers:
+  - id: living-room-usb
+    serial: "030820250001"
+    room: "Living Room"
+    timeout_ms: 1800
+    bulk_packet_size: 64
+    rate_limit:
+      max_bursts_per_window: 14
+      window_seconds: 2.0
+      min_cooldown_ms: 120
+    reconnect:
+      initial_backoff_ms: 250
+      max_backoff_ms: 15000
+      heartbeat_interval_s: 15
+
+# Future-scope Bluetooth transport pool (BlueZ / Bleak)
+bluetooth:
+  enabled: false
+  adapter: hci0
+  scan_timeout_s: 8

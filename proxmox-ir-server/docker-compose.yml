@@ -1,0 +1,45 @@
+services:
+  ocustar-ir:
+    build:
+      context: .
+      target: runtime
+      args:
+        # Set to true when building on Proxmox so vendor/ocrustar_usb_ir is bundled cleanly
+        FETCH_UPSTREAM_DRIVER: "${FETCH_UPSTREAM_DRIVER:-true}"
+    image: ocustar-ir-server:1.0.0
+    container_name: ocustar-ir-server
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "10001:10001"
+    group_add:
+      # Match host `getent group plugdev | cut -d: -f3` (usually 46 on Debian/Ubuntu/Proxmox)
+      - "${PLUGDEV_GID:-46}"
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    volumes:
+      - ir_data:/data
+      - ./config/usb_pids.yaml:/app/config/usb_pids.yaml:ro
+    env_file:
+      - .env
+    environment:
+      - DB_PATH=/data/ir_studio.db
+      - CONFIG_PATH=/app/config/usb_pids.yaml
+    ports:
+      # Loopback-only bind: expose /oauth and /api/v1/google/fulfillment over HTTPS via Cloudflare Tunnel or Caddy
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  ir_data:
+    driver: local

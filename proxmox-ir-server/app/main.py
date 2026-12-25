@@ -1,0 +1,353 @@
+from __future__ import annotations
+import html
+import os
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.adapters.bluetooth_adapter import BluetoothTransportAdapter
+from app.adapters.elksmart_adapter import ElkSmartUSBAdapter
+from app.core.db import Database
+from app.services.google_smarthome import (
+    build_query_payload,
+    build_sync_payload,
+    fire_button,
+    handle_execute,
+)
+from app.services.oauth_server import OAuthService
+
+DB_PATH = os.getenv("DB_PATH", "/data/ir_studio.db")
+CONFIG_PATH = os.getenv("CONFIG_PATH", "config/usb_pids.yaml")
+IR_ADAPTER_MODE = os.getenv("IR_ADAPTER", "elksmart").lower()
+AUTOMATION_API_KEY = os.getenv("AUTOMATION_API_KEY", "").strip()
+
+db = Database(DB_PATH)
+transceiver = ElkSmartUSBAdapter(
+    transceiver_id="living-room-usb",
+    config_path=CONFIG_PATH,
+    force_mock=(IR_ADAPTER_MODE == "mock"),
+)
+bluetooth = BluetoothTransportAdapter()
+oauth = OAuthService(db)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await transceiver.connect()
+    yield
+    await transceiver.close()
+
+
+app = FastAPI(title="Ocrustar AI IR Server", version="1.0.0", lifespan=lifespan)
+
+allowed_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://127.0.0.1:8080,http://localhost:8080").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+)
+
+STATIC_DIR = Path(__file__).parent / "static"
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _slugify(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
+    return slug or "custom_btn"
+
+
+def _require_optional_api_key(request: Request) -> None:
+    if not AUTOMATION_API_KEY:
+        return
+    provided = request.headers.get("X-API-Key", "")
+    auth = request.headers.get("Authorization", "")
+    if provided == AUTOMATION_API_KEY:
+        return
+    if auth.startswith("Bearer "):
+        oauth.verify_bearer(auth)
+        return
+    raise HTTPException(status_code=401, detail="Valid X-API-Key or Bearer token required.")
+
+
+class CreateDeviceBody(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    room: str = Field(default="Living Room", max_length=40)
+    category: str = Field(pattern="^(TV|SPEAKER|FAN|AC_UNIT|SETTOP)$")
+    brand: str = Field(default="", max_length=40)
+    model: str = Field(default="", max_length=40)
+    transport: str = Field(default="ir_usb", pattern="^(ir_usb|bluetooth)$")
+    bluetooth_mac: str | None = None
+    has_discrete_power: bool = False
+
+
+class UpsertButtonBody(BaseModel):
+    label: str = Field(min_length=1, max_length=40)
+    group_name: str = Field(default="custom", max_length=24)
+    action_hint: str = Field(default="CUSTOM", max_length=40)
+    expose_as_google_action: bool = True
+
+
+GOOGLE_TYPES = {
+    "TV": "action.devices.types.TV",
+    "SPEAKER": "action.devices.types.SPEAKER",
+    "FAN": "action.devices.types.FAN",
+    "AC_UNIT": "action.devices.types.AC_UNIT",
+    "SETTOP": "action.devices.types.SETTOP",
+}
+
+
+@app.get("/", response_class=HTMLResponse)
+async def serve_pwa():
+    index_file = STATIC_DIR / "index.html"
+    if not index_file.exists():
+        return HTMLResponse("<h1>Ocrustar IR Server running</h1>")
+    return HTMLResponse(index_file.read_text(encoding="utf-8"))
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"status": "ok", "service": "ocustar-ir-server"}
+
+
+@app.get("/readyz")
+async def readyz():
+    ir_health = await transceiver.health_check()
+    bt_health = await bluetooth.health_check()
+    return {
+        "status": "ready",
+        "ir_hardware": ir_health.__dict__,
+        "bluetooth_future": bt_health.__dict__,
+        "device_count": len(db.list_devices()),
+    }
+
+
+@app.get("/api/v1/devices")
+async def api_list_devices():
+    return {"devices": db.list_devices()}
+
+
+@app.post("/api/v1/devices")
+async def api_create_device(body: CreateDeviceBody, request: Request):
+    _require_optional_api_key(request)
+    dev_id = _slugify(body.name)
+    if db.get_device(dev_id):
+        raise HTTPException(status_code=409, detail=f"Device '{dev_id}' already exists.")
+    dev = db.create_device(
+        {
+            "id": dev_id,
+            "name": body.name.strip(),
+            "room": body.room.strip(),
+            "category": body.category,
+            "google_type": GOOGLE_TYPES[body.category],
+            "brand": body.brand.strip(),
+            "model": body.model.strip(),
+            "transport": body.transport,
+            "bluetooth_mac": body.bluetooth_mac,
+            "has_discrete_power": body.has_discrete_power,
+            "state": {"on": False},
+        }
+    )
+    db.log_audit("ui", "ADD_DEVICE", f"Created {dev['name']} ({dev['transport']})")
+    return {"device": dev}
+
+
+@app.delete("/api/v1/devices/{device_id}")
+async def api_delete_device(device_id: str, request: Request):
+    _require_optional_api_key(request)
+    if not db.delete_device(device_id):
+        raise HTTPException(status_code=404, detail="Device not found.")
+    db.log_audit("ui", "DELETE_DEVICE", device_id)
+    return {"deleted": True}
+
+
+@app.post("/api/v1/devices/{device_id}/buttons")
+async def api_upsert_button(device_id: str, body: UpsertButtonBody, request: Request):
+    _require_optional_api_key(request)
+    if not db.get_device(device_id):
+        raise HTTPException(status_code=404, detail="Device not found.")
+    slug = _slugify(body.label)
+    btn = db.upsert_button(
+        device_id=device_id,
+        key_slug=slug,
+        label=body.label.strip(),
+        group_name=body.group_name.strip(),
+        action_hint=body.action_hint.strip(),
+        expose_as_google_action=body.expose_as_google_action,
+    )
+    db.log_audit("ui", "UPSERT_BUTTON", f"{device_id}:{slug}")
+    return {"button": btn}
+
+
+@app.post("/api/v1/devices/{device_id}/buttons/{key_slug}/send")
+async def api_send_button(device_id: str, key_slug: str, request: Request):
+    _require_optional_api_key(request)
+    try:
+        res = await fire_button(device_id, key_slug, db, transceiver, actor="ui")
+        return res
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/devices/{device_id}/buttons/{key_slug}/learn")
+async def api_learn_button(device_id: str, key_slug: str, request: Request):
+    _require_optional_api_key(request)
+    dev = db.get_device(device_id)
+    existing = db.get_button(device_id, key_slug)
+    if not dev or not existing:
+        raise HTTPException(status_code=404, detail="Device or button not found.")
+    try:
+        signal = await transceiver.receive_raw(timeout_s=8.0)
+        btn = db.upsert_button(
+            device_id=device_id,
+            key_slug=key_slug,
+            label=existing["label"],
+            group_name=existing["group_name"],
+            action_hint=existing["action_hint"],
+            expose_as_google_action=existing["expose_as_google_action"],
+            frequency_hz=signal.frequency_hz,
+            raw_pulses_us=signal.raw_pulses_us,
+            learned=True,
+            quality_score=signal.quality_score,
+        )
+        db.log_audit("ui", "LEARN_IR", f"{device_id}:{key_slug} score={signal.quality_score}")
+        return {
+            "button": btn,
+            "quality_score": signal.quality_score,
+            "quality_status": signal.quality_status,
+            "issues": signal.issues,
+            "simulated": signal.simulated,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/bluetooth/scan")
+async def api_bt_scan():
+    if not bluetooth.enabled:
+        return {"enabled": False, "devices": [], "note": "Set BLUETOOTH_ENABLED=true when BlueZ is mounted."}
+    return {"enabled": True, "devices": await bluetooth.scan_devices()}
+
+
+@app.get("/api/v1/audit")
+async def api_audit():
+    return {"entries": db.list_audit(40)}
+
+
+# --- Google Home OAuth 2.0 + PKCE Endpoints ---
+@app.get("/oauth/authorize", response_class=HTMLResponse)
+async def oauth_authorize_form(
+    client_id: str = "",
+    redirect_uri: str = "",
+    state: str = "",
+    code_challenge: str = "",
+    code_challenge_method: str = "S256",
+):
+    if not oauth.is_redirect_allowed(redirect_uri):
+        raise HTTPException(status_code=400, detail="Redirect URI is not allowed for this Google Home project.")
+    safe = html.escape
+    return HTMLResponse(
+        f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Link Ocrustar IR to Google Home</title>
+        <style>body{{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
+        .card{{background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:28px;max-width:380px;width:100%}}
+        input,button{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;font-size:14px}}
+        input{{border:1px solid #94a3b8;margin:8px 0 16px}}button{{background:#0369a1;color:#fff;border:none;font-weight:600;cursor:pointer}}</style></head>
+        <body><div class="card"><h2 style="margin-top:0">Link Google Home</h2>
+        <p style="font-size:13px;color:#475569">Enter your server admin password to allow Google Home to control all IR appliances and exposed buttons.</p>
+        <form method="post" action="/oauth/authorize">
+        <input type="hidden" name="client_id" value="{safe(client_id)}">
+        <input type="hidden" name="redirect_uri" value="{safe(redirect_uri)}">
+        <input type="hidden" name="state" value="{safe(state)}">
+        <input type="hidden" name="code_challenge" value="{safe(code_challenge)}">
+        <input type="hidden" name="code_challenge_method" value="{safe(code_challenge_method)}">
+        <label style="font-size:12px;font-weight:600">Admin Password</label>
+        <input type="password" name="password" required autocomplete="current-password">
+        <button type="submit">Authorize Google Home</button></form></div></body></html>"""
+    )
+
+
+@app.post("/oauth/authorize")
+async def oauth_authorize_submit(
+    client_id: str = Form(...),
+    redirect_uri: str = Form(...),
+    state: str = Form(""),
+    code_challenge: str = Form(""),
+    code_challenge_method: str = Form("S256"),
+    password: str = Form(...),
+):
+    if not oauth.is_redirect_allowed(redirect_uri):
+        raise HTTPException(status_code=400, detail="Disallowed redirect_uri.")
+    if not oauth.verify_admin_password(password):
+        raise HTTPException(status_code=401, detail="Invalid admin password.")
+    code = oauth.create_auth_code(client_id, redirect_uri, code_challenge or None, code_challenge_method or None)
+    db.log_audit("oauth", "AUTHORIZE", f"Issued code for {client_id}")
+    from urllib.parse import quote
+    sep = "&" if "?" in redirect_uri else "?"
+    return RedirectResponse(url=f"{redirect_uri}{sep}code={quote(code, safe='')}&state={quote(state, safe='')}", status_code=302)
+
+
+@app.post("/oauth/token")
+async def oauth_token(
+    grant_type: str = Form(...),
+    client_id: str = Form(...),
+    client_secret: str = Form(...),
+    code: str = Form(""),
+    redirect_uri: str = Form(""),
+    refresh_token: str = Form(""),
+    code_verifier: str = Form(""),
+):
+    try:
+        if grant_type == "authorization_code":
+            return oauth.exchange_code(code, client_id, client_secret, redirect_uri, code_verifier or None)
+        if grant_type == "refresh_token":
+            return oauth.refresh(refresh_token, client_id, client_secret)
+        raise HTTPException(status_code=400, detail="Unsupported grant_type.")
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+# --- Google Smart Home Fulfillment API ---
+@app.post("/api/v1/google/fulfillment")
+async def google_fulfillment(request: Request):
+    try:
+        user_id = oauth.verify_bearer(request.headers.get("Authorization"))
+    except PermissionError as exc:
+        return JSONResponse(status_code=401, content={"error": str(exc)})
+
+    body: dict[str, Any] = await request.json()
+    request_id = str(body.get("requestId", ""))
+    inputs = body.get("inputs") or []
+    if not inputs:
+        raise HTTPException(status_code=400, detail="Missing Smart Home inputs array.")
+
+    intent = inputs[0].get("intent", "")
+    payload = inputs[0].get("payload") or {}
+
+    if intent == "action.devices.SYNC":
+        return build_sync_payload(request_id, user_id, db)
+
+    if intent == "action.devices.QUERY":
+        ids = [str(d.get("id", "")) for d in payload.get("devices", [])]
+        return build_query_payload(request_id, ids, db)
+
+    if intent == "action.devices.EXECUTE":
+        return await handle_execute(request_id, payload.get("commands", []), db, transceiver)
+
+    if intent == "action.devices.DISCONNECT":
+        db.revoke_all_tokens()
+        db.log_audit("google-home", "DISCONNECT", "Revoked all OAuth refresh tokens")
+        return {}
+
+    raise HTTPException(status_code=400, detail=f"Unsupported intent: {intent}")
