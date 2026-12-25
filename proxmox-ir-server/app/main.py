@@ -207,6 +207,33 @@ def rename_device(device_id: str, body: RenameDevice):
             raise HTTPException(404,'Unknown device')
     return {'id':device_id,'name':name}
 
+class ButtonName(BaseModel):
+    name: str = Field(min_length=1,max_length=40)
+
+
+def edit_button_name(device_id,key,name,duplicate):
+    import secrets,time
+    label=name.strip()
+    if not label or not label.isprintable():raise HTTPException(400,'Enter a printable button name')
+    with db._lock,db._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row=conn.execute('SELECT * FROM buttons WHERE device_id=? AND key_slug=?',(device_id,key)).fetchone()
+        if not row:raise HTTPException(404,'Unknown control')
+        others=conn.execute('SELECT label,key_slug FROM buttons WHERE device_id=?',(device_id,))
+        if any(r['label'].casefold()==label.casefold() and (duplicate or r['key_slug']!=key) for r in others):raise HTTPException(409,'That remote already has a control with this name')
+        if duplicate:
+            new_key='key_'+secrets.token_hex(8)
+            conn.execute('INSERT INTO buttons (id,device_id,key_slug,label,group_name,action_hint,expose_as_google_action,frequency_hz,raw_pulses_json,learned,quality_score,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(f'{device_id}:{new_key}',device_id,new_key,label,row['group_name'],row['action_hint'],row['expose_as_google_action'],row['frequency_hz'],row['raw_pulses_json'],row['learned'],row['quality_score'],time.time()))
+        else:
+            new_key=key;conn.execute('UPDATE buttons SET label=?,updated_at=? WHERE id=?',(label,time.time(),row['id']))
+    return {'key':new_key,'label':label}
+
+@app.post('/api/v1/devices/{device_id}/buttons/{key}/duplicate')
+def duplicate_button(device_id:str,key:str,body:ButtonName):return edit_button_name(device_id,key,body.name,True)
+
+@app.post('/api/v1/devices/{device_id}/buttons/{key}/rename')
+def rename_button(device_id:str,key:str,body:ButtonName):return edit_button_name(device_id,key,body.name,False)
+
 @app.delete('/api/v1/devices/{device_id}/buttons/{key}')
 def delete_control(device_id:str,key:str):
     if not db.delete_button(device_id,key):raise HTTPException(404,'Unknown button')
