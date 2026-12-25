@@ -1,6 +1,7 @@
 from __future__ import annotations
 import asyncio
-import importlib
+import glob
+from contextlib import suppress
 import logging
 import os
 import time
@@ -60,6 +61,7 @@ class ElkSmartUSBAdapter(IRTransceiverPort):
         self._vid = 0x045C
         self._pids: list[int] = [0x0134, 0x0148, 0x0195]
         self._serial = "030820250001"
+        self._binding = None
         self._last_heartbeat = 0.0
         self._reconnect_count = 0
         self._last_error: str | None = None
@@ -85,32 +87,39 @@ class ElkSmartUSBAdapter(IRTransceiverPort):
             )
 
     def _try_open_real_usb(self) -> Any:
-        """Attempt to initialize vendor/ocrustar_usb_ir or raw pyusb handle."""
-        import usb.core  # type: ignore[import-not-found]
-
-        dev = None
-        for pid in self._pids:
-            dev = usb.core.find(idVendor=self._vid, idProduct=pid)
-            if dev is not None:
-                break
+        import usb.core, usb.util
+        from app.adapters.ocrustar_pinned import OcrustarDevice
+        dev = usb.core.find(idVendor=0x045c, idProduct=0x0131, custom_match=lambda d: d.serial_number == self._serial)
         if dev is None:
-            dev = usb.core.find(idVendor=self._vid)
-        if dev is None:
-            raise RuntimeError(f"No ElkSmart USB IR device (VID {hex(self._vid)}) found on /dev/bus/usb.")
+            raise RuntimeError("Configured ELKSMART dongle not found")
+        class CheckedDevice(OcrustarDevice):
+            def _write(self, data):
+                if self.ep_out.write(data, timeout=500) != len(data):
+                    raise IOError("Incomplete USB write")
+                return True
+        driver = CheckedDevice()
+        driver.device = dev
+        try:
+            endpoints = dev.get_active_configuration()[(0, 0)]
+            driver.ep_out = usb.util.find_descriptor(endpoints, bEndpointAddress=0x02)
+            driver.ep_in = usb.util.find_descriptor(endpoints, bEndpointAddress=0x82)
+            if not (driver.ep_out and driver.ep_in and driver.handshake()):
+                raise RuntimeError("USB handshake failed")
+            self._driver_mode = driver.device_type
+            return driver
+        except Exception:
+            driver.close()
+            raise
 
-        # Prefer the untouched vendor/ocrustar_usb_ir driver module when bundled
-        for mod_name in ("ocrustar_usb_ir", "elksmart", "ir_blaster"):
-            try:
-                mod = importlib.import_module(mod_name)
-                if hasattr(mod, "ElkSmartIR"):
-                    return mod.ElkSmartIR(device=dev)
-                if hasattr(mod, "OcrustarIR"):
-                    return mod.OcrustarIR(device=dev)
-            except Exception:
-                continue
-
-        # Fallback: direct pyusb device reference (keeps endpoint health probes accurate)
-        return {"usb_device": dev, "vid": hex(dev.idVendor), "pid": hex(dev.idProduct)}
+    async def _io(self, fn):
+        try:
+            return await asyncio.to_thread(fn)
+        except Exception as exc:
+            if self._driver: self._driver.close()
+            self._driver = None
+            self._connected = False
+            self._last_error = str(exc)
+            raise
 
     async def connect(self) -> None:
         async with self._lock:
@@ -125,7 +134,8 @@ class ElkSmartUSBAdapter(IRTransceiverPort):
             try:
                 self._driver = await asyncio.to_thread(self._try_open_real_usb)
                 self._connected = True
-                self._driver_mode = "elksmart_usb"
+                self._driver_mode = self._driver.device_type
+                print('IR connected: '+self._driver_mode,flush=True)
                 self._last_heartbeat = time.time()
                 self._last_error = None
                 logger.info("ElkSmart USB IR connected (%s)", self.transceiver_id)
@@ -135,8 +145,46 @@ class ElkSmartUSBAdapter(IRTransceiverPort):
                 self._last_error = str(exc)
                 logger.warning("USB init failed: %s", exc)
 
+    def _node(self):
+        for path in glob.glob('/dev/bus/usb/[0-9]*/[0-9]*'):
+            try:
+                st=os.stat(path)
+                # USB traffic may update inode timestamps without replacing the device.
+                return (path,st.st_ino,st.st_rdev)
+            except FileNotFoundError: continue
+        return None
+
+    async def monitor(self):
+        if self._force_mock: return
+        previous=self._node()
+        self._binding=previous
+        while True:
+            async with self._lock:
+                node=self._node()
+                if node and node != previous:
+                    # libusb's enumeration cache can survive a replug in LXC. A fresh
+                    # service process opens only the new node. Never replay a command.
+                    print('IR replug detected; reopening USB with a fresh service process',flush=True)
+                    os._exit(75)
+                previous=node
+                if node != self._binding or not self._connected:
+                    if self._driver:
+                        with suppress(Exception): self._driver.close()
+                    self._driver=None; self._connected=False; self._binding=node
+                    if not node:
+                        self._last_error='IR blaster unplugged'
+                    else:
+                        try:
+                            self._driver=await asyncio.to_thread(self._try_open_real_usb)
+                            self._connected=True; self._last_error=None; self._last_heartbeat=time.time(); self._reconnect_count+=1
+                        except Exception:
+                            self._last_error='Cannot open the IR device; check its private USB mapping and permissions'
+                    if self._connected: print('IR hotplug: '+self._driver_mode+' ready',flush=True)
+            await asyncio.sleep(4)
+
     async def close(self) -> None:
         async with self._lock:
+            if self._driver: self._driver.close()
             self._driver = None
             self._connected = False
 
@@ -184,14 +232,14 @@ class ElkSmartUSBAdapter(IRTransceiverPort):
                     self._driver.send_raw(pulses_us, freq_hz)
                     return len(pulses_us)
                 if hasattr(self._driver, "transmit"):
-                    self._driver.transmit(pulses_us, frequency=freq_hz)
+                    self._driver.transmit(pulses_us, freq_hz=freq_hz)
                     return len(pulses_us)
                 raise RuntimeError(
                     "USB device detected, but vendor/ocrustar_usb_ir driver class was not found. "
                     "Build with FETCH_UPSTREAM_DRIVER=true and verify class name in elksmart_adapter.py."
                 )
 
-            bytes_sent = await asyncio.to_thread(_do_tx)
+            bytes_sent = await self._io(_do_tx)
             self._last_heartbeat = time.time()
             return TransmitResult(
                 ok=True,
@@ -235,13 +283,14 @@ class ElkSmartUSBAdapter(IRTransceiverPort):
                     return list(res), 38000
                 if hasattr(self._driver, "learn"):
                     pulses = self._driver.learn(timeout=timeout_s)
+                    if not pulses: raise TimeoutError("No complete IR signal captured; try again")
                     return list(pulses), 38000
                 raise RuntimeError(
                     "USB device detected, but vendor/ocrustar_usb_ir receive method was not found. "
                     "Verify driver API in vendor/ocrustar_usb_ir."
                 )
 
-            pulses_us, freq_hz = await asyncio.to_thread(_do_rx)
+            pulses_us, freq_hz = await self._io(_do_rx)
             qa = analyze_signal_quality(pulses_us, freq_hz)
             self._last_heartbeat = time.time()
             return LearnedSignal(

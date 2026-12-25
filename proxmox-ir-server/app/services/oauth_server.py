@@ -131,8 +131,9 @@ class OAuthService:
                 token,
                 self.jwt_secret,
                 algorithms=["HS256"],
-                options={"verify_aud": False},
+                audience=self.client_id, options={"require": ["exp","iat","aud","sub"]},
             )
-            return str(payload.get("sub", "home-owner"))
+            if payload.get("scope") != "smart_home": raise PermissionError("Invalid scope")
+            return str(payload["sub"])
         except jwt.PyJWTError as exc:
             raise PermissionError(f"Invalid access token: {exc}") from exc

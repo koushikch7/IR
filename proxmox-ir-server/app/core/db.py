@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hashlib
 import json
 import os
 import sqlite3
@@ -189,6 +190,8 @@ class Database:
 
     def seed_if_empty(self) -> None:
         with self._lock, self._connect() as conn:
+            conn.execute('CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY)')
+            if not conn.execute("INSERT OR IGNORE INTO app_flags VALUES('profiles_initialized')").rowcount: return
             row = conn.execute("SELECT COUNT(*) AS cnt FROM devices").fetchone()
             if row and row["cnt"] > 0:
                 return
@@ -435,10 +438,12 @@ class Database:
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO oauth_refresh_tokens (token, user_id, client_id, revoked, created_at) VALUES (?, ?, ?, 0, ?)",
-                (token, user_id, client_id, time.time()),
+                (hashlib.sha256(token.encode()).hexdigest(), user_id, client_id, time.time()),
             )
 
     def rotate_refresh_token(self, old_token: str, new_token: str, client_id: str) -> str | None:
+        old_token = hashlib.sha256(old_token.encode()).hexdigest()
+        new_token = hashlib.sha256(new_token.encode()).hexdigest()
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM oauth_refresh_tokens WHERE token = ?", (old_token,)).fetchone()
             if not row:

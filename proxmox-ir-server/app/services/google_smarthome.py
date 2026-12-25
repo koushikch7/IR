@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Any
 from app.core.db import Database
+from app.core.capture import usable
 from app.core.ports import IRTransceiverPort
 
 
@@ -18,84 +19,10 @@ def build_sync_payload(request_id: str, user_id: str, db: Database) -> dict[str,
     sync_devices: list[dict[str, Any]] = []
     for dev in db.list_devices():
         buttons = dev.get("buttons", [])
-        traits = ["action.devices.traits.OnOff"]
-        attributes: dict[str, Any] = {}
-
-        if dev["category"] in ("TV", "SPEAKER"):
-            traits.append("action.devices.traits.Volume")
-            attributes["volumeMaxLevel"] = 100
-            attributes["volumeCanMuteAndUnmute"] = True
-
-        # InputSelector trait for devices with INPUT:* buttons
-        inputs = [b["action_hint"].split(":", 1)[1] for b in buttons if b["action_hint"].startswith("INPUT:")]
-        if inputs:
-            traits.append("action.devices.traits.InputSelector")
-            attributes["availableInputs"] = [
-                {"key": inp, "names": [{"name_synonym": [inp], "lang": "en"}]} for inp in inputs
-            ]
-
-        # FanSpeed trait for FAN devices
-        if dev["category"] == "FAN":
-            traits.append("action.devices.traits.FanSpeed")
-            attributes["availableFanSpeeds"] = {
-                "speeds": [
-                    {"speed_name": "low", "speed_values": [{"speed_synonym": ["low", "slow"], "lang": "en"}]},
-                    {"speed_name": "medium", "speed_values": [{"speed_synonym": ["medium", "normal"], "lang": "en"}]},
-                    {"speed_name": "high", "speed_values": [{"speed_synonym": ["high", "fast", "turbo"], "lang": "en"}]},
-                ],
-                "ordered": True,
-            }
-
-        # Modes trait for EQ presets (e.g. boAt speaker eq: movie/music/voice)
-        eq_modes = [b["action_hint"].split(":", 1)[1] for b in buttons if b["action_hint"].startswith("EQ:")]
-        if eq_modes:
-            traits.append("action.devices.traits.Modes")
-            attributes["availableModes"] = [
-                {
-                    "name": "eq",
-                    "name_values": [{"name_synonym": ["equalizer", "eq", "sound mode"], "lang": "en"}],
-                    "settings": [
-                        {"setting_name": m, "setting_values": [{"setting_synonym": [m], "lang": "en"}]}
-                        for m in eq_modes
-                    ],
-                    "ordered": False,
-                }
-            ]
-
-        # Toggles trait for TOGGLE:* buttons (bass_boost, breeze, light, eco_mode, freeze)
-        toggle_keys = [b for b in buttons if b["action_hint"].startswith("TOGGLE:")]
-        if toggle_keys:
-            traits.append("action.devices.traits.Toggles")
-            attributes["availableToggles"] = [
-                {
-                    "name": b["action_hint"].split(":", 1)[1],
-                    "name_values": [{"name_synonym": [b["label"].lower()], "lang": "en"}],
-                }
-                for b in toggle_keys
-            ]
-
-        sync_devices.append(
-            {
-                "id": dev["id"],
-                "type": dev["google_type"],
-                "traits": traits,
-                "name": {"name": dev["name"], "defaultNames": [dev["name"]], "nicknames": [dev["name"]]},
-                "willReportState": False,
-                "roomHint": dev["room"],
-                "deviceInfo": {
-                    "manufacturer": dev["brand"] or "Ocrustar IR",
-                    "model": dev["model"] or "Unified Remote",
-                    "hwVersion": dev["transport"],
-                    "swVersion": "1.0.0",
-                },
-                "attributes": attributes,
-            }
-        )
-
         # Expose every button marked expose_as_google_action as its own actionable Google Home SCENE
         # Example: "Hey Google, activate boAt Speaker Bass Up" / "Projector Keystone Up" / "Ceiling Fan Timer 2H"
         for btn in buttons:
-            if not btn.get("expose_as_google_action"):
+            if not btn.get("expose_as_google_action") or not btn.get("learned") or not usable(btn["raw_pulses_us"]):
                 continue
             scene_name = f"{dev['name']} {btn['label']}"
             sync_devices.append(
@@ -153,7 +80,11 @@ async def fire_button(
     if not btn:
         raise KeyError(f"Button not found: {device_id}:{key_slug}")
 
-    tx = await transceiver.send_raw(btn["raw_pulses_us"], btn["frequency_hz"])
+    if not btn.get("learned"):
+        raise ValueError("Learn this button first")
+    pulses = usable(btn["raw_pulses_us"])
+    if not pulses: raise ValueError("Invalid stored signal: re-learn this button from the physical remote.")
+    tx = await transceiver.send_raw(pulses, btn["frequency_hz"])
     st = dict(dev["state"])
     hint = btn["action_hint"]
 
@@ -222,6 +153,10 @@ async def handle_execute(
                 # Direct virtual button SCENE (makes EVERY custom button actionable via Google Home!)
                 if tid.startswith("btn::"):
                     parts = tid.split("::", 2)
+                    btn = db.get_button(parts[1], parts[2]) if len(parts) == 3 else None
+                    if cname != "action.devices.commands.ActivateScene" or params.get("deactivate") or not btn or not btn.get("expose_as_google_action") or not btn.get("learned"):
+                        results.append({"ids": [tid], "status": "ERROR", "errorCode": "functionNotSupported"})
+                        continue
                     if len(parts) == 3:
                         try:
                             await fire_button(parts[1], parts[2], db, transceiver, actor="google-home")
@@ -230,49 +165,6 @@ async def handle_execute(
                             results.append({"ids": [tid], "status": "ERROR", "errorCode": "deviceOffline"})
                         continue
 
-                dev = db.get_device(tid)
-                if not dev:
-                    results.append({"ids": [tid], "status": "ERROR", "errorCode": "deviceNotFound"})
-                    continue
-
-                try:
-                    btn = None
-                    if cname == "action.devices.commands.OnOff":
-                        want_on = bool(params.get("on", True))
-                        btn = _find_button_by_hint(dev, "POWER_ON" if want_on else "POWER_OFF") or _find_button_by_hint(
-                            dev, "POWER_TOGGLE"
-                        )
-                    elif cname == "action.devices.commands.volumeRelative":
-                        rel = int(params.get("relativeSteps", 1))
-                        btn = _find_button_by_hint(dev, "VOL_UP" if rel >= 0 else "VOL_DOWN")
-                    elif cname == "action.devices.commands.setVolume":
-                        target_vol = int(params.get("volumeLevel", 40))
-                        curr_vol = int(dev["state"].get("volume", 40))
-                        btn = _find_button_by_hint(dev, "VOL_UP" if target_vol >= curr_vol else "VOL_DOWN")
-                    elif cname == "action.devices.commands.mute":
-                        btn = _find_button_by_hint(dev, "MUTE_TOGGLE")
-                    elif cname == "action.devices.commands.SetInput":
-                        btn = _find_button_by_hint(dev, f"INPUT:{params.get('newInput', '')}")
-                    elif cname == "action.devices.commands.SetFanSpeed":
-                        btn = _find_button_by_hint(dev, f"FAN_SPEED:{params.get('fanSpeed', 'medium')}")
-                    elif cname == "action.devices.commands.SetModes":
-                        eq_val = (params.get("updateModeSettings") or {}).get("eq")
-                        if eq_val:
-                            btn = _find_button_by_hint(dev, f"EQ:{eq_val}")
-                    elif cname == "action.devices.commands.SetToggles":
-                        toggles = params.get("updateToggleSettings") or {}
-                        for k in toggles.keys():
-                            btn = _find_button_by_hint(dev, f"TOGGLE:{k}")
-                            if btn:
-                                break
-
-                    if not btn:
-                        results.append({"ids": [tid], "status": "ERROR", "errorCode": "functionNotSupported"})
-                        continue
-
-                    tx_res = await fire_button(tid, btn["key_slug"], db, transceiver, actor="google-home")
-                    results.append({"ids": [tid], "status": "SUCCESS", "states": {"online": True, **tx_res["state"]}})
-                except Exception:
-                    results.append({"ids": [tid], "status": "ERROR", "errorCode": "hardError"})
+                results.append({"ids": [tid], "status": "ERROR", "errorCode": "deviceNotFound"})
 
     return {"requestId": request_id, "payload": {"commands": results}}

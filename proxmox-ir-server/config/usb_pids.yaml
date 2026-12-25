@@ -2,9 +2,7 @@
 vendor_id: 0x045c
 
 supported_product_ids:
-  - 0x0134
-  - 0x0148
-  - 0x0195
+  - 0x0131
 
 transceivers:
   - id: living-room-usb

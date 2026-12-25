@@ -41,8 +41,14 @@ oauth = OAuthService(db)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await transceiver.connect()
-    yield
-    await transceiver.close()
+    import asyncio
+    from contextlib import suppress
+    watcher=asyncio.create_task(transceiver.monitor())
+    try: yield
+    finally:
+        watcher.cancel()
+        with suppress(asyncio.CancelledError): await watcher
+        await transceiver.close()
 
 
 app = FastAPI(title="Ocrustar AI IR Server", version="1.0.0", lifespan=lifespan)
@@ -66,18 +72,38 @@ def _slugify(value: str) -> str:
     return slug or "custom_btn"
 
 
-def _require_optional_api_key(request: Request) -> None:
-    if not AUTOMATION_API_KEY:
-        return
-    provided = request.headers.get("X-API-Key", "")
-    auth = request.headers.get("Authorization", "")
-    if provided == AUTOMATION_API_KEY:
-        return
-    if auth.startswith("Bearer "):
-        oauth.verify_bearer(auth)
-        return
-    raise HTTPException(status_code=401, detail="Valid X-API-Key or Bearer token required.")
-
+# Browser Basic auth is used only over an SSH-forwarded socket or HTTPS.
+from base64 import b64decode
+from collections import deque
+from time import monotonic
+from urllib.parse import urlsplit
+from app.console import install
+valid_session=install(app,oauth,DB_PATH)
+failures = deque(maxlen=10)
+@app.middleware("http")
+async def private_ui(request, call_next):
+    path = request.url.path
+    if path.startswith("/oauth/") or path == "/api/v1/google/fulfillment":
+        if not oauth.project_id or not oauth.client_secret or not oauth.client_id:
+            return JSONResponse({"detail":"Google linking not configured"}, status_code=503)
+        if path == "/oauth/authorize" and request.method == "POST":
+            while failures and monotonic()-failures[0]>60: failures.popleft()
+            if len(failures)>=10: return JSONResponse({"detail":"Try later"},status_code=429)
+            failures.append(monotonic())
+        return await call_next(request)
+    try:
+        scheme, encoded = request.headers.get("Authorization", "").split(" ",1)
+        user, pw = b64decode(encoded, validate=True).decode().split(":",1)
+        allowed = scheme.lower()=="basic" and user=="admin" and oauth.verify_admin_password(pw)
+    except (ValueError, UnicodeError): allowed=False
+    if not (allowed or valid_session(request) or path=='/console/login'):
+        if path=='/' and request.method=='GET':
+            return HTMLResponse((STATIC_DIR/'login.html').read_text(),headers={'Cache-Control':'no-store'})
+        return JSONResponse({'detail':'Sign in required'},status_code=401)
+    origin=request.headers.get('origin')
+    if request.method not in ('GET','HEAD') and (request.headers.get('X-IR-UI')!='1' or (origin and urlsplit(origin).netloc!=request.headers.get('host'))):
+        return JSONResponse({'detail':'Invalid control request'},status_code=403)
+    result=await call_next(request);result.headers['Cache-Control']='no-store';return result
 
 class CreateDeviceBody(BaseModel):
     name: str = Field(min_length=1, max_length=60)
@@ -106,12 +132,15 @@ GOOGLE_TYPES = {
 }
 
 
+from app.remote_library import install as install_library, render as render_library
+install_library(app,DB_PATH)
+
 @app.get("/", response_class=HTMLResponse)
 async def serve_pwa():
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
         return HTMLResponse("<h1>Ocrustar IR Server running</h1>")
-    return HTMLResponse(index_file.read_text(encoding="utf-8"))
+    return HTMLResponse(index_file.read_text(encoding="utf-8").replace("<!--REMOTE_LIBRARY-->",render_library(DB_PATH)))
 
 
 @app.get("/healthz")
@@ -133,12 +162,15 @@ async def readyz():
 
 @app.get("/api/v1/devices")
 async def api_list_devices():
-    return {"devices": db.list_devices()}
+    from app.core.capture import usable
+    devices=db.list_devices()
+    for dev in devices:
+        for b in dev['buttons']:b['replayable']=bool(b['learned'] and usable(b['raw_pulses_us']))
+    return {"devices": devices}
 
 
 @app.post("/api/v1/devices")
 async def api_create_device(body: CreateDeviceBody, request: Request):
-    _require_optional_api_key(request)
     dev_id = _slugify(body.name)
     if db.get_device(dev_id):
         raise HTTPException(status_code=409, detail=f"Device '{dev_id}' already exists.")
@@ -161,9 +193,27 @@ async def api_create_device(body: CreateDeviceBody, request: Request):
     return {"device": dev}
 
 
+class RenameDevice(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+@app.post('/api/v1/devices/{device_id}/rename')
+def rename_device(device_id: str, body: RenameDevice):
+    name=body.name.strip()
+    if not name: raise HTTPException(400,'Name cannot be blank')
+    with db._lock, db._connect() as conn:
+        if conn.execute('SELECT 1 FROM devices WHERE lower(name)=lower(?) AND id<>?',(name,device_id)).fetchone():
+            raise HTTPException(409,'Device name already in use')
+        if not conn.execute('UPDATE devices SET name=? WHERE id=?',(name,device_id)).rowcount:
+            raise HTTPException(404,'Unknown device')
+    return {'id':device_id,'name':name}
+
+@app.delete('/api/v1/devices/{device_id}/buttons/{key}')
+def delete_control(device_id:str,key:str):
+    if not db.delete_button(device_id,key):raise HTTPException(404,'Unknown button')
+    return {'deleted':True}
+
 @app.delete("/api/v1/devices/{device_id}")
 async def api_delete_device(device_id: str, request: Request):
-    _require_optional_api_key(request)
     if not db.delete_device(device_id):
         raise HTTPException(status_code=404, detail="Device not found.")
     db.log_audit("ui", "DELETE_DEVICE", device_id)
@@ -172,7 +222,6 @@ async def api_delete_device(device_id: str, request: Request):
 
 @app.post("/api/v1/devices/{device_id}/buttons")
 async def api_upsert_button(device_id: str, body: UpsertButtonBody, request: Request):
-    _require_optional_api_key(request)
     if not db.get_device(device_id):
         raise HTTPException(status_code=404, detail="Device not found.")
     slug = _slugify(body.label)
@@ -190,7 +239,6 @@ async def api_upsert_button(device_id: str, body: UpsertButtonBody, request: Req
 
 @app.post("/api/v1/devices/{device_id}/buttons/{key_slug}/send")
 async def api_send_button(device_id: str, key_slug: str, request: Request):
-    _require_optional_api_key(request)
     try:
         res = await fire_button(device_id, key_slug, db, transceiver, actor="ui")
         return res
@@ -202,13 +250,16 @@ async def api_send_button(device_id: str, key_slug: str, request: Request):
 
 @app.post("/api/v1/devices/{device_id}/buttons/{key_slug}/learn")
 async def api_learn_button(device_id: str, key_slug: str, request: Request):
-    _require_optional_api_key(request)
     dev = db.get_device(device_id)
     existing = db.get_button(device_id, key_slug)
     if not dev or not existing:
         raise HTTPException(status_code=404, detail="Device or button not found.")
     try:
         signal = await transceiver.receive_raw(timeout_s=8.0)
+        if any(t <= 0 for t in signal.raw_pulses_us):
+            raise ValueError("Capture contains zero-length pulses. Previous signal kept. Aim the original remote at the dongle, away from bright lights, and press once.")
+        if signal.quality_status == "fail" or not signal.raw_pulses_us:
+            raise ValueError("Poor capture; previous button preserved")
         btn = db.upsert_button(
             device_id=device_id,
             key_slug=key_slug,
