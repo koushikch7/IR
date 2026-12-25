@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import Any
+import re
 from app.core.db import Database
 from app.core.capture import usable
 from app.core.ports import IRTransceiverPort
@@ -9,16 +10,34 @@ def _clamp(val: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, int(val)))
 
 
+def native(dev):
+    """Advertise only one-way operations backed by a learned, voice-enabled key."""
+    keys={}; speeds={}
+    for b in dev.get('buttons',[]):
+        if not (b.get('learned') and b.get('expose_as_google_action') and usable(b['raw_pulses_us'])): continue
+        label=b['label'].casefold().replace(' ',''); hint=b['action_hint']; key=b['key_slug']
+        if hint=='VOL_UP' or label in ('volume+','vol+','volumeup'):keys['up']=key
+        if hint=='VOL_DOWN' or label in ('volume-','vol-','volumedown'):keys['down']=key
+        m=re.fullmatch(r'speed[-_]?([1-9])',label)
+        if m:speeds[m[1]]=key
+        if hint in ('POWER_ON','POWER_OFF'):keys[hint]=key
+    traits=[];attrs={}
+    if dev['category'] in ('TV','SPEAKER') and 'up' in keys and 'down' in keys:
+        traits.append('action.devices.traits.Volume');attrs.update(volumeMaxLevel=100,volumeCanMuteAndUnmute=False,levelStepSize=1,commandOnlyVolume=True)
+    if dev['category']=='FAN' and speeds:
+        traits.append('action.devices.traits.FanSpeed');attrs.update(commandOnlyFanSpeed=True,availableFanSpeeds={'ordered':True,'speeds':[{'speed_name':n,'speed_values':[{'lang':'en','speed_synonym':['speed '+n,n]}]} for n in sorted(speeds)]})
+    if 'POWER_ON' in keys and 'POWER_OFF' in keys:
+        traits.append('action.devices.traits.OnOff');attrs['commandOnlyOnOff']=True
+    return traits,attrs,keys,speeds
+
+
 def build_sync_payload(request_id: str, user_id: str, db: Database) -> dict[str, Any]:
-    """
-    Exports EVERY appliance with native Google Home traits (OnOff, Volume, InputSelector,
-    FanSpeed, Modes for EQ/Bass, Toggles for custom toggles) PLUS a dedicated virtual
-    action.devices.types.SCENE entity for EVERY button flagged expose_as_google_action=True.
-    That ensures 100% of physical & learned remote buttons are actionable via Google Home.
-    """
     sync_devices: list[dict[str, Any]] = []
     for dev in db.list_devices():
         buttons = dev.get("buttons", [])
+        traits,attrs,_,_=native(dev)
+        if traits:
+            sync_devices.append({'id':dev['id'],'type':dev['google_type'],'traits':traits,'name':{'name':dev['name']},'roomHint':dev['room'],'attributes':attrs,'willReportState':False})
         # Expose every button marked expose_as_google_action as its own actionable Google Home SCENE
         # Example: "Hey Google, activate boAt Speaker Bass Up" / "Projector Keystone Up" / "Ceiling Fan Timer 2H"
         for btn in buttons:
@@ -46,24 +65,10 @@ def build_sync_payload(request_id: str, user_id: str, db: Database) -> dict[str,
     return {"requestId": request_id, "payload": {"agentUserId": user_id, "devices": sync_devices}}
 
 
-def build_query_payload(request_id: str, target_ids: list[str], db: Database) -> dict[str, Any]:
-    states: dict[str, Any] = {}
-    device_map = {d["id"]: d for d in db.list_devices()}
-    for tid in target_ids:
-        dev = device_map.get(tid)
-        if not dev:
-            continue
-        st = dev["state"]
-        out: dict[str, Any] = {"online": True, "status": "SUCCESS", "on": bool(st.get("on", False))}
-        if dev["category"] in ("TV", "SPEAKER"):
-            out["currentVolume"] = int(st.get("volume", 35))
-            out["isMuted"] = bool(st.get("muted", False))
-            if "input" in st:
-                out["currentInput"] = st["input"]
-        if dev["category"] == "FAN":
-            out["currentFanSpeedSetting"] = st.get("fan_speed", "medium")
-        states[tid] = out
-    return {"requestId": request_id, "payload": {"devices": states}}
+def build_query_payload(request_id, target_ids, db, online=True):
+    advertised={d['id'] for d in build_sync_payload('', '', db)['payload']['devices']}
+    states={k:({'online':online,'status':'SUCCESS' if online else 'OFFLINE'} if k in advertised else {'online':False,'status':'ERROR','errorCode':'deviceNotFound'}) for k in target_ids}
+    return {'requestId':request_id,'payload':{'devices':states}}
 
 
 async def fire_button(
@@ -165,6 +170,23 @@ async def handle_execute(
                             results.append({"ids": [tid], "status": "ERROR", "errorCode": "deviceOffline"})
                         continue
 
-                results.append({"ids": [tid], "status": "ERROR", "errorCode": "deviceNotFound"})
+                dev=db.get_device(tid)
+                if not dev or not native(dev)[0]:
+                    results.append({'ids':[tid],'status':'ERROR','errorCode':'deviceNotFound'});continue
+                traits,_,keys,speeds=native(dev); key=None; steps=1
+                if cname=='action.devices.commands.volumeRelative' and 'action.devices.traits.Volume' in traits:
+                    n=params.get('relativeSteps');
+                    if type(n) is int and 0<abs(n)<=5:key=keys['up' if n>0 else 'down'];steps=abs(n)
+                elif cname=='action.devices.commands.SetFanSpeed' and 'action.devices.traits.FanSpeed' in traits:
+                    key=speeds.get(str(params.get('fanSpeed','')))
+                elif cname=='action.devices.commands.OnOff' and 'action.devices.traits.OnOff' in traits and type(params.get('on')) is bool:
+                    key=keys['POWER_ON' if params['on'] else 'POWER_OFF']
+                if not key:
+                    results.append({'ids':[tid],'status':'ERROR','errorCode':'functionNotSupported'});continue
+                try:
+                    for _ in range(steps):await fire_button(tid,key,db,transceiver,actor='google-home')
+                    results.append({'ids':[tid],'status':'SUCCESS','states':{'online':True}})
+                except Exception:
+                    results.append({'ids':[tid],'status':'ERROR','errorCode':'deviceOffline'})
 
     return {"requestId": request_id, "payload": {"commands": results}}

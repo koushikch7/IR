@@ -401,11 +401,15 @@ async def google_fulfillment(request: Request):
     payload = inputs[0].get("payload") or {}
 
     if intent == "action.devices.SYNC":
-        return build_sync_payload(request_id, user_id, db)
+        reply=build_sync_payload(request_id, user_id, db)
+        import logging
+        listing=reply['payload']['devices']; scenes=sum(d['type']=='action.devices.types.SCENE' for d in listing)
+        logging.getLogger('uvicorn.error').info('Google SYNC: %d appliances, %d scenes',len(listing)-scenes,scenes)
+        return reply
 
     if intent == "action.devices.QUERY":
         ids = [str(d.get("id", "")) for d in payload.get("devices", [])]
-        return build_query_payload(request_id, ids, db)
+        return build_query_payload(request_id, ids, db,(await transceiver.health_check()).connected)
 
     if intent == "action.devices.EXECUTE":
         return await handle_execute(request_id, payload.get("commands", []), db, transceiver)
