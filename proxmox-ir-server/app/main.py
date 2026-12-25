@@ -350,23 +350,37 @@ async def oauth_authorize_submit(
 
 
 @app.post("/oauth/token")
-async def oauth_token(
-    grant_type: str = Form(...),
-    client_id: str = Form(...),
-    client_secret: str = Form(...),
-    code: str = Form(""),
-    redirect_uri: str = Form(""),
-    refresh_token: str = Form(""),
-    code_verifier: str = Form(""),
-):
+async def oauth_token(request: Request):
+    # Google supports client_secret_post and client_secret_basic. Never log values.
+    from urllib.parse import unquote_plus
+    import base64, binascii, logging
+    headers={"Cache-Control":"no-store", "Pragma":"no-cache"}
+    def error(kind,reason,status=400):
+        logging.getLogger("uvicorn.error").warning("OAuth token exchange rejected: %s",reason)
+        return JSONResponse({"error":kind},status_code=status,headers=headers)
+    if request.headers.get('content-type','').split(';')[0].lower().strip()!='application/x-www-form-urlencoded':
+        return error('invalid_request','expected form encoding')
+    f=await request.form(); grant=f.get('grant_type',''); cid=f.get('client_id',''); secret=f.get('client_secret',''); auth=request.headers.get('authorization','')
+    if auth:
+        try:
+            scheme,encoded=auth.split(' ',1)
+            if scheme.lower()!='basic':raise ValueError
+            pair=base64.b64decode(encoded,validate=True).decode('utf-8'); aid,asecret=map(unquote_plus,pair.split(':',1))
+            if secret or (cid and cid!=aid):return error('invalid_request','conflicting client authentication methods')
+            cid,secret=aid,asecret
+        except (ValueError,binascii.Error,UnicodeError):return error('invalid_client','invalid Basic client authentication',401)
+    if not cid or not secret:return error('invalid_client','missing client authentication',401)
+    if not cid.isascii() or not secret.isascii() or not oauth.verify_client(cid,secret):return error('invalid_client','client authentication rejected',401)
     try:
-        if grant_type == "authorization_code":
-            return oauth.exchange_code(code, client_id, client_secret, redirect_uri, code_verifier or None)
-        if grant_type == "refresh_token":
-            return oauth.refresh(refresh_token, client_id, client_secret)
-        raise HTTPException(status_code=400, detail="Unsupported grant_type.")
-    except PermissionError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        if grant=='authorization_code':
+            if not f.get('code') or not f.get('redirect_uri'):return error('invalid_request','missing code or redirect URI')
+            tokens=oauth.exchange_code(f['code'],cid,secret,f['redirect_uri'],f.get('code_verifier') or None)
+        elif grant=='refresh_token':
+            if not f.get('refresh_token'):return error('invalid_request','missing refresh token')
+            tokens=oauth.refresh(f['refresh_token'],cid,secret)
+        else:return error('unsupported_grant_type','unsupported or missing grant type')
+    except (PermissionError,UnicodeError):return error('invalid_grant','grant invalid, expired or binding mismatch')
+    return JSONResponse(tokens,headers=headers)
 
 
 # --- Google Smart Home Fulfillment API ---
