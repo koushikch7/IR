@@ -1,7 +1,368 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>IR Console</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f2f5f4;color:#163136;font:16px/1.5 system-ui,sans-serif}header{background:#12343a;color:white;padding:1.2rem max(5vw,1rem);display:flex;justify-content:space-between;align-items:center}header strong{font-size:1.45rem}nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}main{max-width:920px;margin:auto;padding:1rem}section{background:white;border:1px solid #cad8d6;border-radius:12px;padding:clamp(1rem,4vw,2rem)}h1{margin:.2rem 0;font-size:1.8rem}h2{font-size:1.2rem;margin-top:1.5rem}p{max-width:70ch}button,input,select{font:inherit;padding:.65rem .9rem;border-radius:6px;border:1px solid #91a8a5}label{display:grid;gap:.25rem;margin:.7rem 0}input,select{width:100%;max-width:38rem}button{cursor:pointer;background:#fff;color:#143b40}button.primary,nav button[aria-current=true]{background:#086461;color:white}button:disabled{opacity:.55;cursor:not-allowed}button+button{margin-left:.3rem}.commands{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}output{display:block;white-space:pre-wrap;color:#12444d;background:#def0ec;padding:.7rem;margin:.7rem 0;border-radius:5px}output:empty{display:none}code{overflow-wrap:anywhere}small{color:#4d6564}header small{color:#c8e8df}a{color:#075a60}details{margin:1rem 0}form{margin:.8rem 0}summary{cursor:pointer;font-weight:600}
-fieldset{border:0;padding:0;min-width:0}.grid{display:grid;gap:.35rem;background:#d5e3e2;border-radius:12px;padding:.65rem;overflow:auto}.grid span{background:white;border-radius:8px;padding:.45rem;text-align:center;font-size:.85rem;overflow-wrap:anywhere}.line{display:flex;flex-wrap:wrap;align-items:end;gap:.4rem;border-bottom:1px solid #d8e2df;padding:.3rem}.line label{font-size:.82rem}.line input,.line select{max-width:10rem;padding:.3rem}.line input[type=number]{width:4em}textarea{font:inherit;max-width:38rem;padding:.6rem}fieldset:disabled{opacity:.7}</style><link rel=stylesheet href="/static/design.css?v=1"><header><strong class=brand><svg aria-hidden=true width=42 height=42 viewBox="0 0 42 42" fill="none"><rect width="42" height="42" rx="12" fill="#85f4cb"/><g stroke="#113d43" stroke-width="2.7" stroke-linecap="round"><path d="M9 27v-4m6 7V15m6 16V10m6 18V14m6 9v-4"/></g></svg>IR Console</strong><small id=hw>Checking USB…</small></header><main><nav aria-label="Controller sections"><button data-tab=studio>Remote studio</button><button data-tab=learn>Learn a remote</button><button data-tab=remote>Remote control</button><button data-tab=google>Google Home</button><button data-tab=admin>Admin settings</button><button data-tab=about>About &amp; guide</button></nav><output id=notice aria-live=polite></output>
-<section id=studio><img class=hero-art src=/static/remote.svg alt="" width=130 height=132><small>REMOTE STUDIO · LAYOUT AND GUIDED CAPTURE</small><h1>Build your remote</h1><p>Choose your remote, then scan its face or enter the printed labels. Review the layout before learning signals.</p><fieldset id=edit><label>Remote<select id=sdev></select></label><div class=tools><button type=button id=newDevice>＋ Add device</button><button type=button id=renameDevice>✎ Rename device</button><button type=button id=deleteDevice class=danger>Delete device…</button></div><details open><summary>Photo or labels</summary><label>Remote photo (JPEG, PNG or WebP)<input type=file accept="image/jpeg,image/png,image/webp" id=photo></label><button id=scan>Send photo to Gemini</button><label>Button labels · one per line<textarea id=labels rows=3 placeholder="Power&#10;Volume Up&#10;Volume Down"></textarea></label><button id=manual>Add labels locally</button> <button id=organize>Organize labels with Gemini</button><p><small>Only the explicit Gemini actions send the selected photo or labels to Google. Suggestions replace the on-screen draft only. No IR codes come from AI.</small></p></details><h2>Design your layout</h2><p class=hint>Duplicates copy the signal, not the appliance state. A duplicate Power toggle is still a toggle. Drag a tile onto a space, or tap a tile and then its destination. Dropping onto another tile swaps them. Nothing transmits while designing.</p><div class=tools><label>Device controls<select id=catalog></select></label><button id=placeKey>＋ Place control</button><button id=removeKey>Remove selected tile</button><button id=copyKey>⧉ Duplicate control</button><button id=nameKey>✎ Rename control</button><button id=eraseKey class=danger>Delete control…</button></div><div id=grid class=grid aria-label="Remote layout"></div><details><summary>Edit names, types, positions and voice exposure</summary><div id=rows></div></details><p><button id=saveLayout class=primary>Save layout</button> <button id=restore>Reload saved layout</button></p></fieldset><h2>Learn this layout in order</h2><p>Hold the remote facing the blaster. Repair skips usable signals; Re-learn all includes them. A missed or rejected capture is skipped, and the queue continues. Press the named button only when the screen says <b>Press now</b>. Each successful capture saves immediately.</p><button class=primary id=batch>Learn missing or damaged</button> <button id=allQ disabled>Re-learn all buttons</button> <button id=stopQ disabled>Stop after current capture</button><output id=smsg aria-live=polite></output></section><section hidden id=learn><small>SETUP · INFRARED</small><h1>Learn a remote</h1><p>Choose a command, start listening, then press the matching button on your physical remote once. Nothing is transmitted while learning.</p><label>1. Choose your device<select id=device></select></label><label>2. Choose the physical button<select id=button></select></label><button class=primary id=capture disabled>3. Start listening</button><output id=result aria-live=polite></output><details><summary>Add a custom button</summary><form id=addbutton><label>Button name<input name=label maxlength=40 required></label><button>Add to selected device</button></form></details><details><summary>Add a device</summary><form id=adddevice><label>Device name<input name=name required maxlength=60></label><label>Room<input name=room value="Living Room" required></label><label>Type<select name=category><option>TV</option><option>SPEAKER</option><option>FAN</option><option>AC_UNIT</option><option>SETTOP</option></select></label><button>Add device</button></form></details></section>
-<section hidden id=remote><small>CONTROL · YOUR LEARNED SIGNALS</small><h1>Remote control</h1><p>Open a remote below to see its learned buttons. Pressing a command sends infrared; exporting does not.</p><p><a download href="/exports/learned.json">Export all learned remotes (.json)</a> · <button id=refreshRemotes>Refresh list</button></p><div id=remoteLibrary><!--REMOTE_LIBRARY--></div><p><small>Android IR Blaster (org.nslabs.ir_blaster): import one Flipper .ir, LIRC .lircd.conf or IRPLUS .irplus file per remote. JSON is the full IR Console export, including grid positions; .ir carries names and signals, not the grid.</small></p></section>
-<section hidden id=google><small>INTEGRATIONS · VOICE</small><h1>Google Home setup</h1><p>Already linked? Say “Hey Google, sync my devices.” Compatible remotes appear as appliances (TV, speaker or fan); individual buttons remain scenes for voice or automations. The custom button grid stays in IR Console.</p><output id=gstatus></output><details open><summary>Per-button voice discovery</summary><p>These are local eligibility states, not a receipt from Google. Change Voice in Remote studio, save, then say “Hey Google, sync my devices”.</p><div id=scenePreview></div></details><p>This is a Google Home <b>Cloud-to-cloud</b> integration. You don’t need a Gemini API key.</p><ol><li>Create or select your project in the <a href="https://console.home.google.com/" target=_blank rel=noopener>Google Home Developer Console</a>. Create a Cloud-to-cloud integration.</li><li>Choose a client ID and a random client secret for this controller. Enter the same pair here and in Google’s account-linking settings.</li><li>Enter the following HTTPS endpoints in Google. Google must be able to reach these paths without your Nginx access-list login. Keep the dashboard private.</li></ol><div id=urls></div><form id=gform><label>Google project ID<input name=project required placeholder=my-home-project></label><label>OAuth client ID<input name=client required placeholder=ir-controller></label><label>OAuth client secret (8–256 characters; leave blank to keep this client)<input name=secret type=password minlength=8 maxlength=256 autocomplete=new-password></label><button id=generateGoogleSecret type=button>Generate and show a new client secret</button><label>Confirm current app password<input name=password type=password required autocomplete=current-password></label><button class=primary>Save linking settings</button><p><small>Saving replaces existing linking credentials. Previously linked accounts will need to link again.</small></p></form><h2>Link and use your voice</h2><p>Enable testing in the Google developer project. In Google Home, open <b>Works with Google Home</b>, select your test integration, and authorize it. Learn at least one button, then sync devices. Try “Hey Google, activate boAt Speaker Bass Up” after learning Bass Up.</p></section>
-<section hidden id=admin><small>ADMINISTRATION · SECURITY</small><h1>Admin settings</h1><h2>Gemini · optional photo and label analysis</h2><output id=aistatus></output><form id=aiform><label>Image-capable Gemini model<input name=model required></label><label>Gemini API key (write only; leave blank to keep the saved key)<input type=password name=key autocomplete=new-password></label><label>Confirm current app password<input type=password name=password required autocomplete=current-password></label><button>Save AI settings</button></form><h2>Change app password</h2><p>This changes the controller login and Google linking consent password, not your Nginx password. Use HTTPS. Other app sessions will need to sign in again.</p><form id=pform><label>Current app password<input name=password type=password required autocomplete=current-password></label><label>New password (8–128 characters)<input name=new_password type=password minlength=8 maxlength=128 required autocomplete=new-password></label><label>Confirm new password<input name=again type=password required autocomplete=new-password></label><button class=primary>Change password</button></form></section><section hidden id=about><small>OPERATOR HANDBOOK</small><h1>About IR Console</h1><h2>From remote to voice</h2><ol><li>Create or select an appliance. In Remote studio, enter one button per line, or configure a Gemini API key in Admin settings and scan a straight-on photo. Crop away people and unrelated objects.</li><li>Inspect the suggested grid. Expand Edit to correct names, categories, rows and columns. Use distinct spoken labels, e.g. “Volume Up” and “Channel Up”. Tick Voice only for buttons you want to expose. Save layout. Removing a tile removes its placement, not its captured signal or voice setting; uncheck Voice and save first to hide it from Google.</li><li>Click Learn missing or damaged, or Re-learn all buttons. Point the original remote toward the dongle and press the displayed button once. On timeout or poor capture the previous data stays intact and the queue advances. For a single button or re-learning use Learn a remote. A photograph cannot provide the infrared waveform.</li><li>Use Remote control to test a saved button with the appliance in line of sight. There is no appliance-state feedback. Place the blaster in the same room as the target.</li><li>Configure the separate Google Home integration under Google Home. After adding, renaming, or hiding a button say “Hey Google, sync my devices”. Each learned, voice-enabled button appears on the next SYNC as a scene named “Device Button”. Say “Hey Google, activate Device Button”, or use a Google Home routine for a shorter phrase. Eligibility is local; the app cannot confirm that Google has completed sync.</li></ol><h2>How it works</h2><p>Browser → HTTPS / Nginx Proxy Manager → CT108 port 18080 → systemd socket proxy → private Unix socket → FastAPI. The Python service runs as ircontrol. A pinned PyUSB driver talks to the single ELKSMART 045c:0131 USB blaster (D552, endpoints 02 OUT and 82 IN). It captures pulse timings during an eight-second window; carrier is assumed to be 38 kHz. RF and Bluetooth remotes are outside this workflow.</p><p>SQLite stores devices, captured pulses, quality scores, layout positions, OAuth records and audit entries. Changing a layout preserves existing signals and Google scene IDs. Back up /var/lib/ircontrol securely using a consistent SQLite backup and include the private settings file. It contains integration secrets. App files: /opt/ir/controller. Service units: ircontrol.service and ir-web.socket. CT108 boot and USB node assignment are managed by Proxmox; after a reboot check the container, device mapping and handshake.</p><p>Gemini is optional: the browser resizes and re-encodes the photo as JPEG; the server requests structured layout suggestions via Google’s generateContent API. Photos are not saved by the app. Google’s data handling and quota apply. No Gemini key is needed for manual learning or Google Home OAuth. No OAuth client secret or API key is returned by the settings screen.</p><p>Google Home uses /oauth/authorize, /oauth/token and /api/v1/google/fulfillment, not the Gemini API. Google needs HTTPS access to those paths without the proxy login; the dashboard should remain private. SYNC publishes scenes; EXECUTE replays the corresponding saved waveform. A command being sent does not prove the appliance acted. If voices stop working, check linking, exposure, sync, USB readiness and line of sight in that order.</p></section></main><script src=/static/console.js?v=cred2></script><script src=/static/studio.js?v=buttonnames2></script></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>IR Console</title>
+  <script>
+    (function(){
+      try {
+        var saved = localStorage.getItem('ir_console_theme');
+        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/design.css?v=2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 42 42" fill="none">
+        <rect width="42" height="42" rx="10" fill="var(--accent)"></rect>
+        <g stroke="var(--accent-ink)" stroke-width="2.8" stroke-linecap="round">
+          <path d="M9 27v-4m6 7V15m6 16V10m6 18V14m6 9v-4"></path>
+        </g>
+      </svg>
+      <span>IR Console</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="hw" class="hw-status">Checking USB…</span>
+      <button type="button" id="themeToggle" class="ghost" aria-label="Toggle color theme">Dark theme</button>
+      <button type="button" id="logoutBtn" class="ghost">Sign out</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <nav class="sidenav" aria-label="Controller sections">
+      <button type="button" data-tab="studio">Remote studio</button>
+      <button type="button" data-tab="learn">Learn a remote</button>
+      <button type="button" data-tab="remote">Remote control</button>
+      <button type="button" data-tab="google">Google Home</button>
+      <button type="button" data-tab="admin">Admin settings</button>
+      <button type="button" data-tab="about">About &amp; guide</button>
+    </nav>
+
+    <main class="content">
+      <output id="notice" aria-live="polite"></output>
+
+      <!-- Remote Studio -->
+      <section id="studio">
+        <div class="section-head">
+          <div>
+            <span class="kicker">Remote studio · Layout &amp; guided capture</span>
+            <h1>Build your remote</h1>
+            <p class="hint">Arrange controls, review capture health, and teach buttons in sequence. Nothing transmits while designing.</p>
+          </div>
+          <img class="hero-art" src="/static/remote.svg" alt="" width="92" height="94">
+        </div>
+
+        <fieldset id="edit">
+          <div class="tools-split">
+            <div class="device-picker">
+              <label for="sdev">Active remote</label>
+              <select id="sdev"></select>
+            </div>
+            <div class="button-row" style="margin:0">
+              <button type="button" id="newDevice">Add device</button>
+              <button type="button" id="renameDevice">Rename device</button>
+              <button type="button" id="deleteDevice" class="danger">Delete device</button>
+            </div>
+          </div>
+
+          <div id="draftBanner" class="draft-banner" hidden>
+            <span><strong>Unsaved layout draft</strong> — changes are local until you save.</span>
+            <div class="button-row" style="margin:0">
+              <button type="button" id="saveLayoutTop" class="primary">Save layout</button>
+              <button type="button" id="restoreTop">Discard draft</button>
+            </div>
+          </div>
+
+          <details>
+            <summary>Import buttons from photo or labels</summary>
+            <label for="photo">Remote photo (JPEG, PNG or WebP)</label>
+            <input type="file" accept="image/jpeg,image/png,image/webp" id="photo">
+            <div class="button-row">
+              <button type="button" id="scan">Send photo to Gemini</button>
+            </div>
+            <label for="labels">Button labels (one per line)</label>
+            <textarea id="labels" rows="3" placeholder="Power&#10;Volume Up&#10;Volume Down"></textarea>
+            <div class="button-row">
+              <button type="button" id="manual">Add labels locally</button>
+              <button type="button" id="organize">Organize labels with Gemini</button>
+            </div>
+            <p class="hint">Only explicit Gemini buttons send data to Google. Suggestions replace the on-screen draft only — no IR waveforms come from AI.</p>
+          </details>
+
+          <h2>Layout canvas</h2>
+          <p class="hint">Drag a tile onto any slot (or tap a tile, then tap its destination) to move or swap. Duplicates copy the signal, not appliance state.</p>
+
+          <div class="tools">
+            <label for="catalog">Device controls
+              <select id="catalog"></select>
+            </label>
+            <button type="button" id="placeKey">Place control</button>
+            <button type="button" id="removeKey">Remove tile</button>
+            <button type="button" id="copyKey">Duplicate</button>
+            <button type="button" id="nameKey">Rename</button>
+            <button type="button" id="eraseKey" class="danger">Delete control</button>
+          </div>
+
+          <div class="tools">
+            <button type="button" id="undoBtn" disabled>Undo</button>
+            <button type="button" id="redoBtn" disabled>Redo</button>
+            <button type="button" id="saveLayout" class="primary" disabled>Save layout</button>
+            <button type="button" id="restore">Reload saved</button>
+          </div>
+
+          <div class="grid-legend" aria-hidden="true">
+            <span>Ready: usable signal</span>
+            <span>· Recovered: intact NEC frame</span>
+            <span>· Re-learn: invalid timing</span>
+            <span>· Unlearned: press to capture</span>
+          </div>
+
+          <div id="grid" class="grid" aria-label="Remote layout"></div>
+
+          <details>
+            <summary>Edit names, groups, coordinates and voice exposure</summary>
+            <div id="rows"></div>
+          </details>
+        </fieldset>
+
+        <h2>Learn this layout in order</h2>
+        <p class="hint">Hold the physical remote facing the USB blaster. Repair skips usable captures; Re-learn all includes them. Press once when a button shows <strong>Press now</strong>. Missed captures keep the previous signal.</p>
+        <div class="button-row">
+          <button type="button" class="primary" id="batch">Learn missing or damaged</button>
+          <button type="button" id="allQ" disabled>Re-learn all buttons</button>
+          <button type="button" id="stopQ" disabled>Stop after current</button>
+        </div>
+        <output id="smsg" aria-live="polite"></output>
+
+        <div id="queuePanel" class="queue-panel" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+            <strong id="queueTitle">Capture queue</strong>
+            <span id="queueProgressLabel" class="hint" style="font-family:var(--font-mono)">0/0</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="queueProgressBar">
+            <div class="progress-fill" id="queueProgressFill"></div>
+          </div>
+          <ul id="queueList" class="queue-list"></ul>
+        </div>
+      </section>
+
+      <!-- Single-Button Learn -->
+      <section hidden id="learn">
+        <span class="kicker">Setup · Infrared capture</span>
+        <h1>Learn a remote</h1>
+        <p class="hint">Pick a button, start listening, then press the matching key on your physical remote once. Nothing transmits while learning.</p>
+
+        <label for="device">1. Choose your device</label>
+        <select id="device"></select>
+
+        <label for="button">2. Choose the physical button</label>
+        <select id="button"></select>
+
+        <div class="button-row">
+          <button type="button" class="primary" id="capture" disabled>3. Start listening</button>
+        </div>
+        <output id="result" aria-live="polite"></output>
+
+        <details>
+          <summary>Add a custom button</summary>
+          <form id="addbutton">
+            <label for="newbtnlabel">Button name</label>
+            <input id="newbtnlabel" name="label" maxlength="40" required placeholder="Bass Up">
+            <div class="button-row">
+              <button type="submit" class="primary">Add to selected device</button>
+            </div>
+          </form>
+        </details>
+
+        <details>
+          <summary>Add a device</summary>
+          <form id="adddevice">
+            <label for="newdevname">Device name</label>
+            <input id="newdevname" name="name" required maxlength="60" placeholder="Living Room TV">
+            <label for="newdevroom">Room</label>
+            <input id="newdevroom" name="room" value="Living Room" required>
+            <label for="newdevcat">Type</label>
+            <select id="newdevcat" name="category">
+              <option>TV</option>
+              <option>SPEAKER</option>
+              <option>FAN</option>
+              <option>AC_UNIT</option>
+              <option>SETTOP</option>
+            </select>
+            <div class="button-row">
+              <button type="submit" class="primary">Add device</button>
+            </div>
+          </form>
+        </details>
+      </section>
+
+      <!-- Remote Control & Exports -->
+      <section hidden id="remote">
+        <span class="kicker">Control · Saved signals &amp; exports</span>
+        <h1>Remote control</h1>
+        <p class="hint">Open a remote below to send learned infrared commands or download portable exports. Pressing a button transmits IR; exporting does not.</p>
+
+        <div class="search-bar">
+          <input type="search" id="remoteFilter" placeholder="Filter remotes or button labels…" aria-label="Filter remotes">
+          <button type="button" id="refreshRemotes">Refresh list</button>
+          <a download href="/exports/learned.json">Export all (.json)</a>
+        </div>
+
+        <div id="remoteLibrary"><!--REMOTE_LIBRARY--></div>
+
+        <p class="hint" style="margin-top:16px">Mobile apps (Flipper, LIRC, IRPLUS) include only usable or recovered signals. Full JSON preserves every original capture and layout coordinate.</p>
+      </section>
+
+      <!-- Google Home Setup & Discovery Diagnostics -->
+      <section hidden id="google">
+        <span class="kicker">Integrations · Voice control</span>
+        <h1>Google Home</h1>
+        <p class="hint">Compatible learned remotes appear as native appliances (TV, speaker, or fan) alongside individual button scenes. Say “Hey Google, sync my devices” after saving changes.</p>
+
+        <output id="gstatus"></output>
+
+        <div class="metric-strip" aria-label="Google Home discovery summary">
+          <div class="metric-item"><strong id="ghAppliances">0</strong><span>Native appliances</span></div>
+          <div class="metric-item"><strong id="ghScenes">0</strong><span>Voice scenes</span></div>
+          <div class="metric-item"><strong id="ghPending">0</strong><span>Unlearned / repair</span></div>
+          <div class="metric-item"><strong id="ghLastSync">Never</strong><span>Last SYNC (count only)</span></div>
+        </div>
+
+        <details open>
+          <summary>Native appliance discovery &amp; missing traits</summary>
+          <p class="hint">Calculated locally from learned, replayable, voice-enabled buttons. Native appliances only advertise one-way controls backed by actual captures.</p>
+          <div class="table-wrap">
+            <table class="discovery-table">
+              <thead>
+                <tr>
+                  <th>Remote</th>
+                  <th>Google type</th>
+                  <th>Supported traits</th>
+                  <th>Scenes</th>
+                  <th>Notes / next step</th>
+                </tr>
+              </thead>
+              <tbody id="applianceTable"></tbody>
+            </table>
+          </div>
+        </details>
+
+        <details>
+          <summary>Individual voice scenes</summary>
+          <p class="hint">Every learned, replayable button with Voice enabled can also be activated directly as a scene.</p>
+          <div id="scenePreview"></div>
+        </details>
+
+        <h2>Cloud-to-cloud linking credentials</h2>
+        <p class="hint">Enter these HTTPS paths in the Google Home Developer Console. Google must reach them without your reverse-proxy login; keep the dashboard private.</p>
+        <div id="urls" class="endpoint-list"></div>
+
+        <form id="gform">
+          <label for="gproj">Google project ID</label>
+          <input id="gproj" name="project" required placeholder="my-home-project">
+
+          <label for="gclient">OAuth client ID</label>
+          <input id="gclient" name="client" required placeholder="ir-controller">
+
+          <label for="gsecret">OAuth client secret (8–256 characters; leave blank to keep saved secret)</label>
+          <input id="gsecret" name="secret" type="password" minlength="8" maxlength="256" autocomplete="new-password">
+
+          <div class="button-row">
+            <button id="generateGoogleSecret" type="button">Generate random secret</button>
+          </div>
+
+          <label for="gpw">Confirm current app password</label>
+          <input id="gpw" name="password" type="password" required autocomplete="current-password">
+
+          <div class="button-row">
+            <button type="submit" class="primary">Save linking settings</button>
+          </div>
+          <p class="hint">Saving new credentials invalidates existing tokens and requires re-linking in Google Home.</p>
+        </form>
+      </section>
+
+      <!-- Admin Settings -->
+      <section hidden id="admin">
+        <span class="kicker">Administration · Security</span>
+        <h1>Admin settings</h1>
+
+        <h2>Optional Gemini layout analysis</h2>
+        <output id="aistatus"></output>
+        <form id="aiform">
+          <label for="aimodel">Image-capable Gemini model</label>
+          <input id="aimodel" name="model" required>
+
+          <label for="aikey">Gemini API key (write-only; leave blank to keep saved key)</label>
+          <input id="aikey" type="password" name="key" autocomplete="new-password">
+
+          <label for="aipw">Confirm current app password</label>
+          <input id="aipw" type="password" name="password" required autocomplete="current-password">
+
+          <div class="button-row">
+            <button type="submit" class="primary">Save AI settings</button>
+          </div>
+        </form>
+
+        <h2>Change app password</h2>
+        <p class="hint">Changes the IR Console login and Google Home linking consent password. Other active sessions will be signed out.</p>
+        <form id="pform">
+          <label for="pcur">Current app password</label>
+          <input id="pcur" name="password" type="password" required autocomplete="current-password">
+
+          <label for="pnew">New password (8–128 characters)</label>
+          <input id="pnew" name="new_password" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+
+          <label for="pagain">Confirm new password</label>
+          <input id="pagain" name="again" type="password" required autocomplete="new-password">
+
+          <div class="button-row">
+            <button type="submit" class="primary">Change password</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- About & Guide -->
+      <section hidden id="about">
+        <span class="kicker">Operator handbook</span>
+        <h1>About IR Console</h1>
+
+        <h2>From physical remote to voice</h2>
+        <ol>
+          <li>Add or choose a device in <strong>Remote studio</strong>, enter button labels (or scan a cropped photo with Gemini), arrange the layout, and click <strong>Save layout</strong>.</li>
+          <li>Run <strong>Learn missing or damaged</strong> to capture waveforms safely. Invalid or zero-length captures never overwrite a good saved signal.</li>
+          <li>Test commands in <strong>Remote control</strong> with line of sight. Export Flipper <code>.ir</code>, LIRC <code>.lircd.conf</code>, IRPLUS <code>.irplus</code>, or full JSON backups.</li>
+          <li>Link Google Home via Cloud-to-cloud OAuth and say “Hey Google, sync my devices”. Inspect eligible appliances, missing trait hints, and count-only SYNC status under <strong>Google Home</strong>.</li>
+        </ol>
+
+        <h2>Verified CT108 hardware topology</h2>
+        <p>Browser → HTTPS proxy → CT108 port 18080 → systemd socket proxy (<code>ir-web.socket</code>) → private Unix socket → FastAPI (<code>ircontrol.service</code>). The pinned PyUSB driver controls the single ELKSMART <code>045c:0131</code> blaster (D552 handshake, bulk endpoints <code>02</code> OUT / <code>82</code> IN) with an assumed 38 kHz carrier.</p>
+        <p class="hint">Back up <code>/var/lib/ircontrol/live.db</code> with SQLite's online backup API and store the private sibling settings file securely. Never commit credentials or personal captures.</p>
+      </section>
+    </main>
+  </div>
+
+  <!-- Accessible in-page dialog (replaces blocking prompt/confirm) -->
+  <dialog id="appDialog" class="app-dialog" aria-labelledby="dlgTitle">
+    <form method="dialog" id="dlgForm">
+      <h3 id="dlgTitle">Confirm</h3>
+      <p id="dlgMessage"></p>
+      <div id="dlgInputWrap" hidden>
+        <label for="dlgInput" id="dlgInputLabel">Value</label>
+        <input id="dlgInput" type="text">
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="dlgCancel">Cancel</button>
+        <button type="submit" id="dlgOk" class="primary">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/console.js?v=2"></script>
+  <script src="/static/studio.js?v=2"></script>
+</body>
+</html>

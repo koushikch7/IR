@@ -17,34 +17,34 @@ interface OverviewViewProps {
 }
 
 const HARDWARE_SPECS = [
-  { label: 'Target Hardware', value: 'ELKSMART / Ocrustar 7th Gen (2026) USB-C IR Blaster' },
-  { label: 'USB Vendor & Serial', value: 'VID 045c · Serial 030820250001 · Full-Speed (12 Mb/s)' },
-  { label: 'Power Envelope', value: 'Bus-powered, 500 mA ceiling (safe on shared controller)' },
-  { label: 'USB Interface', value: 'Vendor-specific "iAP Interface" · 2 × 64-byte bulk endpoints' },
-  { label: 'Kernel / Driver Model', value: 'No /dev/lirc0 · User-space pyusb / libusb via vendor submodule' },
-  { label: 'Host Deployment', value: 'Proxmox VE → udev plugdev + autosuspend off → LXC → Docker' },
+  { label: 'Target Hardware', value: 'ELKSMART / Ocrustar 7th Gen USB-C IR Blaster (D552)' },
+  { label: 'USB IDs & Endpoints', value: 'VID 045c · PID 0131 · Endpoints 02 OUT / 82 IN (64 B)' },
+  { label: 'Serial & Mapping', value: 'Serial 030820250001 · Private serial-specific USB dir' },
+  { label: 'Driver Model', value: 'Pinned PyUSB OcrustarDevice (MIT commit 97016e97)' },
+  { label: 'CT108 Runtime', value: 'Nginx HTTPS → :18080 → ir-web.socket → ircontrol.service' },
+  { label: 'Portable Exports', value: 'Full JSON + Flipper .ir + LIRC .lircd.conf + IRPLUS .irplus' },
 ];
 
 const ARCHITECTURE_LAYERS = [
   {
     step: '01',
-    title: 'Client & Edge Interfaces',
-    detail: 'Touch PWA, Google Home Cloud-to-Cloud Fulfillment (OAuth 2.0 + PKCE), and scoped /mcp SSE endpoint.',
+    title: 'Zero-Build Controller & Voice Edges',
+    detail: 'Authenticated light/dark IR Console UI, Google Cloud-to-cloud OAuth (Basic or form auth), and /api/v1/google/fulfillment.',
   },
   {
     step: '02',
-    title: 'Core Domain & Safety Engine',
-    detail: 'Virtual State Tracking, Parametric AC Encoder, Idempotency Cache, Dead-Letter Queue, and Signal QA.',
+    title: 'Studio Drafts & Conservative Capture QA',
+    detail: 'Grid layout drafts with Undo/Redo, unsaved-draft guards, zero-length pulse rejection, and intact leading NEC frame recovery.',
   },
   {
     step: '03',
-    title: 'Hardware Abstraction Port',
-    detail: 'Typed IRTransceiverPort interface with per-bus asyncio.Lock and token-bucket thermal burst limiter.',
+    title: 'Hardware Abstraction & Hotplug Watcher',
+    detail: 'IRTransceiverPort with per-bus asyncio.Lock, thermal burst limiter, and inode/devnum USB replug watcher.',
   },
   {
     step: '04',
-    title: 'Read-Only Vendor & Data Layer',
-    detail: 'Untouched vendor/ocrustar_usb_ir submodule + runtime usb_pids.yaml + read-only SQLite FTS5 IRDB.',
+    title: 'Pinned Driver & SQLite WAL Storage',
+    detail: 'Pinned ocrustar_pinned.py adapter + runtime usb_pids.yaml + /var/lib/ircontrol/live.db (online backup safe).',
   },
 ];
 
@@ -63,32 +63,32 @@ export function OverviewView({ enhancements, adoptedIds, onNavigate }: OverviewV
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
         <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
           <div className="space-y-4">
-            <p className="text-xs font-medium text-sky-700 dark:text-sky-400">
-              Proxmox LXC · Single-Container Blueprint · Upstream-Safe Architecture
+            <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
+              Proxmox CT108 · Pinned D552 USB Driver · Socket-Proxy Architecture
             </p>
             <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 leading-tight [text-wrap:balance]">
-              Unified AI-Equipped IR Remote Platform
+              IR Console &amp; Design Studio
             </h1>
             <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-              An enterprise-hardened architecture workspace extending your Ocrustar 7th Gen USB-C IR specification with production security controls, parametric HVAC encoding, Google Home fulfillment simulation, and a ready-to-deploy Milestone 1 kit.
+              Architecture workbench and simulator aligned with your live CT108 Python controller — covering ELKSMART 045c:0131 hardware, conservative NEC capture recovery, one-way Google Home discovery, and portable remote exports.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="button"
-              onClick={() => onNavigate('enhancements')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+              onClick={() => onNavigate('deploy-kit')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
             >
-              Review 18 Enterprise Upgrades
+              Open Deploy Kit &amp; Docs
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('deploy-kit')}
+              onClick={() => onNavigate('enhancements')}
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Open Proxmox Deploy Kit
+              Review 18 Upgrades
             </button>
           </div>
         </div>
@@ -102,10 +102,10 @@ export function OverviewView({ enhancements, adoptedIds, onNavigate }: OverviewV
           />
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/50 to-transparent p-4 space-y-0.5">
             <p className="text-[11px] sm:text-xs text-slate-200 font-mono tabular-nums">
-              ELKSMART USB-C · VID 045c · <span className="whitespace-nowrap">S/N 030820250001</span>
+              ELKSMART 045c:0131 · <span className="whitespace-nowrap">D552 · S/N 030820250001</span>
             </p>
             <p className="text-xs sm:text-sm font-medium text-white">
-              Direct user-space libusb bulk control (no kernel LIRC driver)
+              Pinned PyUSB driver · Endpoints 02 OUT / 82 IN
             </p>
           </div>
         </div>
@@ -128,18 +128,18 @@ export function OverviewView({ enhancements, adoptedIds, onNavigate }: OverviewV
           <p className="text-xs text-slate-500 dark:text-slate-400">Security, USB, AI & HVAC safety</p>
         </div>
         <div className="py-5 pr-6 lg:px-6 space-y-1">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Target Footprint</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Live Topology</p>
           <p className="text-2xl font-semibold text-slate-900 dark:text-slate-50 font-mono tabular-nums">
-            1 Container
+            CT108
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Read-only rootfs · Non-root</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Socket proxy · Unprivileged</p>
         </div>
         <div className="py-5 pl-4 lg:pl-6 space-y-1">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Deploy Milestones</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Export Formats</p>
           <p className="text-2xl font-semibold text-slate-900 dark:text-slate-50 font-mono tabular-nums">
-            M1 – M4
+            4 Formats
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">6 Milestone 1 files ready</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">JSON · .ir · LIRC · IRPLUS</p>
         </div>
       </section>
 
@@ -150,7 +150,7 @@ export function OverviewView({ enhancements, adoptedIds, onNavigate }: OverviewV
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
               Verified Hardware & Host Baseline
             </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">From Master Spec</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Verified CT108</span>
           </div>
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-900">
             <table className="w-full text-sm">
@@ -176,14 +176,14 @@ export function OverviewView({ enhancements, adoptedIds, onNavigate }: OverviewV
         <div className="lg:col-span-6 space-y-4">
           <div className="flex items-baseline justify-between">
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
-              Upstream-Safe Hexagonal Layers
+              Controller Architecture Layers
             </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">Ports & Adapters</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Ports &amp; Adapters</span>
           </div>
           <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900">
             {ARCHITECTURE_LAYERS.map((layer) => (
               <div key={layer.step} className="p-4 flex gap-4">
-                <span className="font-mono text-xs font-semibold text-sky-700 dark:text-sky-400 tabular-nums pt-0.5 shrink-0">
+                <span className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-400 tabular-nums pt-0.5 shrink-0">
                   {layer.step}
                 </span>
                 <div className="space-y-1">
@@ -209,33 +209,33 @@ export function OverviewView({ enhancements, adoptedIds, onNavigate }: OverviewV
           <button
             type="button"
             onClick={() => onNavigate('remote')}
-            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-600 dark:hover:border-sky-500 transition-colors cursor-pointer space-y-2"
+            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-600 dark:hover:border-teal-500 transition-colors cursor-pointer space-y-2"
           >
-            <Radio className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+            <Radio className="w-5 h-5 text-teal-700 dark:text-teal-400" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Remote Console</h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Test discrete vs. toggle power, Movie Mode macros, and virtual state drift tracking.
+              Test remotes, run Movie Mode macros, and export JSON, Flipper .ir, LIRC, or IRPLUS files.
             </p>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('codec')}
-            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-600 dark:hover:border-sky-500 transition-colors cursor-pointer space-y-2"
+            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-600 dark:hover:border-teal-500 transition-colors cursor-pointer space-y-2"
           >
-            <Cpu className="w-5 h-5 text-sky-700 dark:text-sky-400" />
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Signal Codec & QA</h3>
+            <Cpu className="w-5 h-5 text-teal-700 dark:text-teal-400" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Signal Codec &amp; Recovery</h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Convert Raw µs, Pronto Hex, Flipper .ir, and ElkSmart frames with jitter analysis.
+              Convert Raw µs, Pronto Hex, Flipper .ir, and test conservative NEC tail recovery.
             </p>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('ai-studio')}
-            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-600 dark:hover:border-sky-500 transition-colors cursor-pointer space-y-2"
+            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-600 dark:hover:border-teal-500 transition-colors cursor-pointer space-y-2"
           >
-            <Layers className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+            <Layers className="w-5 h-5 text-teal-700 dark:text-teal-400" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">AI Remote Studio</h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               Identify remotes from photos or IR pulse fingerprints and run room alignment checks.
@@ -245,36 +245,36 @@ export function OverviewView({ enhancements, adoptedIds, onNavigate }: OverviewV
           <button
             type="button"
             onClick={() => onNavigate('google-home')}
-            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-600 dark:hover:border-sky-500 transition-colors cursor-pointer space-y-2"
+            className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-600 dark:hover:border-teal-500 transition-colors cursor-pointer space-y-2"
           >
-            <ShieldCheck className="w-5 h-5 text-sky-700 dark:text-sky-400" />
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Google Home & MCP</h3>
+            <ShieldCheck className="w-5 h-5 text-teal-700 dark:text-teal-400" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Google Home &amp; MCP</h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Simulate SYNC, QUERY, and EXECUTE payloads plus OAuth PKCE & scoped MCP tools.
+              Inspect CT108 one-way appliance discovery, button scenes, and count-only SYNC diagnostics.
             </p>
           </button>
         </div>
       </section>
 
-      {/* Recommended Next Step Callout (hairline all-around, no thick left border) */}
+      {/* Recommended Next Step Callout */}
       <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-start gap-3">
-          <CheckCircle2 className="w-5 h-5 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />
+          <CheckCircle2 className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-              Recommended Execution Order
+              Verified CT108 Deployment Notes
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Lock in the Critical USB, Docker non-root, and OAuth hardening upgrades first, then verify live RX/TX on Proxmox using the bundled Milestone 1 kit before adding AI and Google Home fulfillment.
+              Do not run legacy all-USB-bus passthrough scripts on CT108. Keep only the serial-specific USB mapping, back up SQLite with the online backup API, and review docs/OPERATIONS.md inside Deploy Kit &amp; Docs.
             </p>
           </div>
         </div>
         <button
           type="button"
-          onClick={() => onNavigate('enhancements')}
-          className="px-4 py-2 text-xs font-medium text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={() => onNavigate('deploy-kit')}
+          className="px-4 py-2 text-xs font-medium text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          Configure Baseline
+          Open Operations Docs
         </button>
       </section>
     </div>

@@ -247,6 +247,103 @@ export function buildSyncResponse(
   };
 }
 
+/**
+ * Mirrors proxmox-ir-server/app/services/google_smarthome.py one-way CT108 contract:
+ * willReportState=false, commandOnlyVolume (relative ±1..5), commandOnlyFanSpeed,
+ * discrete-only commandOnlyOnOff, plus btn::<id>::<slug> individual button scenes.
+ */
+export function buildCt108SyncResponse(
+  requestId: string,
+  agentUserId: string,
+  devices: VirtualDeviceState[],
+): {
+  requestId: string;
+  counts: { appliances: number; scenes: number };
+  payload: { agentUserId: string; devices: GoogleSyncDevice[] };
+} {
+  const output: GoogleSyncDevice[] = [];
+  let appliances = 0;
+  let scenes = 0;
+
+  for (const d of devices) {
+    const traits: string[] = [];
+    const attrs: Record<string, unknown> = {};
+    if (d.category === 'TV' || d.category === 'PROJECTOR' || d.category === 'SPEAKER') {
+      traits.push('action.devices.traits.Volume');
+      attrs.volumeMaxLevel = 100;
+      attrs.volumeCanMuteAndUnmute = false;
+      attrs.levelStepSize = 1;
+      attrs.commandOnlyVolume = true;
+    }
+    if (d.category === 'FAN') {
+      traits.push('action.devices.traits.FanSpeed');
+      attrs.commandOnlyFanSpeed = true;
+      attrs.availableFanSpeeds = {
+        ordered: true,
+        speeds: ['1', '2', '3'].map((n) => ({
+          speed_name: n,
+          speed_values: [{ lang: 'en', speed_synonym: [`speed ${n}`, n] }],
+        })),
+      };
+    }
+    if (d.hasDiscretePower) {
+      traits.push('action.devices.traits.OnOff');
+      attrs.commandOnlyOnOff = true;
+    }
+    if (traits.length > 0) {
+      appliances++;
+      output.push({
+        id: d.id,
+        type:
+          d.category === 'SPEAKER'
+            ? 'action.devices.types.SPEAKER'
+            : d.category === 'FAN'
+              ? 'action.devices.types.FAN'
+              : d.category === 'AC_UNIT'
+                ? 'action.devices.types.AC_UNIT'
+                : 'action.devices.types.TV',
+        traits,
+        name: { name: d.name, defaultNames: [d.name], nicknames: [d.name] },
+        willReportState: false,
+        roomHint: d.room,
+        deviceInfo: {
+          manufacturer: d.brand,
+          model: d.model,
+          hwVersion: '045c:0131 (D552)',
+          swVersion: 'ct108',
+        },
+        attributes: attrs,
+      });
+    }
+
+    for (const btn of getActionableButtonsForDevice(d)) {
+      scenes++;
+      const sceneLabel = `${d.name} ${btn.label}`;
+      output.push({
+        id: `btn::${d.id}::${btn.slug}`,
+        type: 'action.devices.types.SCENE',
+        traits: ['action.devices.traits.Scene'],
+        name: { name: sceneLabel, defaultNames: [sceneLabel], nicknames: [sceneLabel] },
+        willReportState: false,
+        roomHint: d.room,
+        deviceInfo: {
+          manufacturer: 'IR Console',
+          model: 'Button Scene',
+          hwVersion: d.transport,
+          swVersion: 'ct108',
+        },
+        attributes: { sceneReversible: false },
+      });
+    }
+  }
+
+  return {
+    requestId,
+    counts: { appliances, scenes },
+    payload: { agentUserId, devices: output },
+  };
+}
+
 export function buildQueryResponse(
   requestId: string,
   devices: VirtualDeviceState[],

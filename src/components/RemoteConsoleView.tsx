@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Download,
   Minus,
   Plus,
   Power,
@@ -18,6 +19,12 @@ import {
   SceneMacro,
   VirtualDeviceState,
 } from '../utils/stateEngine';
+import {
+  SAMPLE_IR_SIGNALS,
+  toFlipperIrFormat,
+  toIrplusXmlFormat,
+  toLircConfigFormat,
+} from '../utils/irCodec';
 
 interface RemoteConsoleViewProps {
   devices: VirtualDeviceState[];
@@ -46,7 +53,124 @@ export function RemoteConsoleView({
   onResyncPower,
 }: RemoteConsoleViewProps) {
   const [activeId, setActiveId] = useState(devices[0]?.id ?? 'living-tv');
+  const [exportScope, setExportScope] = useState<'active' | 'all'>('active');
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const activeDevice = devices.find((d) => d.id === activeId) ?? devices[0];
+
+  function getExportButtons(device: VirtualDeviceState): Array<{ label: string; pulsesUs: number[]; frequencyHz: number }> {
+    const base = SAMPLE_IR_SIGNALS.find((s) => s.category === device.category)?.rawPulsesUs ?? SAMPLE_IR_SIGNALS[1].rawPulsesUs;
+    const freq = device.category === 'TV' ? 37900 : 38000;
+    const labels =
+      device.category === 'AC_UNIT'
+        ? ['Power_On', 'Power_Off', 'Temp_Up', 'Temp_Down', 'Mode_Cool', 'Swing']
+        : device.category === 'SPEAKER'
+          ? ['Power', 'Vol_Up', 'Vol_Down', 'Mute', 'Bass_Up', 'Bass_Down', 'Treble_Up', 'Bass_Boost', 'EQ_Movie']
+          : device.category === 'FAN'
+            ? ['Power', 'Speed_1', 'Speed_2', 'Speed_3', 'Breeze', 'Timer_2H']
+            : device.category === 'PROJECTOR'
+              ? ['Power_On', 'Power_Off', 'Vol_Up', 'Vol_Down', 'Mute', 'Keystone_Up', 'Keystone_Down', 'Eco_Mode']
+              : ['Power_On', 'Power_Off', 'Vol_Up', 'Vol_Down', 'Mute', 'Ch_Up', 'Ch_Down', 'Home'];
+    return labels.map((label, idx) => ({
+      label,
+      frequencyHz: freq,
+      // Vary trailing gap deterministically per button so simulator exports stay unique and inspectable
+      pulsesUs: base.map((p, i) => (i === base.length - 1 ? p + idx * 120 : p)),
+    }));
+  }
+
+  function triggerExport(format: 'json' | 'flipper' | 'lirc' | 'irplus') {
+    const targets = exportScope === 'active' ? [activeDevice] : devices;
+    const fileStem =
+      exportScope === 'active'
+        ? activeDevice.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'remote'
+        : 'ocrustar-studio-remotes';
+
+    let content = '';
+    let ext = 'json';
+    let mime = 'application/json';
+
+    if (format === 'json') {
+      content = JSON.stringify(
+        {
+          exportedBy: 'Ocrustar Studio (Simulator Sample Waveforms)',
+          generatedAt: new Date().toISOString(),
+          devices: targets.map((d) => ({
+            id: d.id,
+            name: d.name,
+            brand: d.brand,
+            model: d.model,
+            room: d.room,
+            category: d.category,
+            protocol: d.protocol,
+            hasDiscretePower: d.hasDiscretePower,
+            buttons: getExportButtons(d).map((b) => ({
+              label: b.label,
+              frequencyHz: b.frequencyHz,
+              pulsesUs: b.pulsesUs,
+            })),
+          })),
+        },
+        null,
+        2,
+      );
+      ext = 'json';
+      mime = 'application/json';
+    } else if (format === 'flipper') {
+      const blocks = targets.flatMap((d) =>
+        getExportButtons(d).map((b) =>
+          toFlipperIrFormat({
+            name: `${d.id}_${b.label}`,
+            protocol: d.protocol,
+            frequencyHz: b.frequencyHz,
+            pulsesUs: b.pulsesUs,
+            mode: 'raw',
+          }),
+        ),
+      );
+      content = blocks.join('\n#\n') + '\n';
+      ext = 'ir';
+      mime = 'text/plain';
+    } else if (format === 'lirc') {
+      content = targets
+        .map((d) =>
+          toLircConfigFormat({
+            remoteName: d.name,
+            frequencyHz: 38000,
+            buttons: getExportButtons(d),
+          }),
+        )
+        .join('\n');
+      ext = 'lircd.conf';
+      mime = 'text/plain';
+    } else {
+      const dev = targets[0];
+      content = toIrplusXmlFormat({
+        manufacturer: dev.brand,
+        model: exportScope === 'all' ? `${targets.length} Devices Bundle` : dev.model,
+        buttons: targets.flatMap((d) =>
+          getExportButtons(d).map((b) => ({
+            label: exportScope === 'all' ? `${d.name} - ${b.label}` : b.label,
+            pulsesUs: b.pulsesUs,
+          })),
+        ),
+      });
+      ext = 'irplus';
+      mime = 'application/xml';
+    }
+
+    const filename = `${fileStem}.${ext}`;
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setExportNotice(`Exported ${filename} (simulator sample waveforms)`);
+    window.setTimeout(() => setExportNotice(null), 3000);
+  }
 
   // Keyboard shortcuts supporting accessible desktop control
   useEffect(() => {
@@ -98,7 +222,7 @@ export function RemoteConsoleView({
             Simulate one-way IR control with discrete power preference, external state reconciliation tags, and mutex-serialized macro bursts.
           </p>
         </div>
-        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono whitespace-nowrap shrink-0">
           Keys: +/- adjust · M mute
         </p>
       </div>
@@ -116,7 +240,7 @@ export function RemoteConsoleView({
               onClick={() => setActiveId(dev.id)}
               className={`px-4 py-2 text-xs font-medium rounded-lg border transition-colors duration-100 whitespace-nowrap cursor-pointer ${
                 isSelected
-                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-600 dark:border-sky-600'
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-600 dark:border-teal-600'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800 dark:hover:bg-slate-800'
               }`}
             >
@@ -169,7 +293,7 @@ export function RemoteConsoleView({
               </div>
               {activeDevice.category === 'AC_UNIT' ? (
                 <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-3xl font-semibold text-sky-400">
+                  <span className="text-3xl font-semibold text-teal-400">
                     {activeDevice.targetTempC}°C
                   </span>
                   <span className="text-xs text-slate-300 uppercase">
@@ -179,7 +303,7 @@ export function RemoteConsoleView({
               ) : activeDevice.category === 'SPEAKER' ? (
                 <div className="mt-2 space-y-1">
                   <div className="flex items-baseline justify-between">
-                    <span className="text-2xl font-semibold text-sky-400">
+                    <span className="text-2xl font-semibold text-teal-400">
                       {activeDevice.muted ? 'MUTE' : `VOL ${activeDevice.volume}`}
                     </span>
                     <span className="text-xs text-slate-300 uppercase">
@@ -194,14 +318,14 @@ export function RemoteConsoleView({
                 </div>
               ) : activeDevice.category === 'FAN' ? (
                 <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-xl font-semibold text-sky-400 uppercase">
+                  <span className="text-xl font-semibold text-teal-400 uppercase">
                     {activeDevice.fanSpeed}
                   </span>
                   <span className="text-xs text-slate-400">BLDC</span>
                 </div>
               ) : (
                 <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-2xl font-semibold text-sky-400">
+                  <span className="text-2xl font-semibold text-teal-400">
                     {activeDevice.muted ? 'MUTE' : `VOL ${activeDevice.volume}`}
                   </span>
                   <span className="text-xs text-slate-300">
@@ -241,7 +365,7 @@ export function RemoteConsoleView({
                       onClick={() => handleHapticSend('SET_AC_MODE', { mode })}
                       className={`py-2 px-2 rounded-lg text-xs font-medium capitalize border transition-colors cursor-pointer ${
                         activeDevice.acMode === mode
-                          ? 'bg-sky-600 border-sky-500 text-white'
+                          ? 'bg-teal-600 border-teal-500 text-white'
                           : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                       }`}
                     >
@@ -332,7 +456,7 @@ export function RemoteConsoleView({
                   onClick={() => handleHapticSend('BASS_BOOST_TOGGLE')}
                   className={`w-full h-10 rounded-lg border text-xs font-medium transition-colors duration-100 cursor-pointer ${
                     activeDevice.bassBoost
-                      ? 'bg-sky-600 border-sky-500 text-white'
+                      ? 'bg-teal-600 border-teal-500 text-white'
                       : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
                   }`}
                 >
@@ -350,7 +474,7 @@ export function RemoteConsoleView({
                         onClick={() => handleHapticSend('SET_EQ', { eq })}
                         className={`py-2 rounded-md text-[11px] font-medium capitalize border transition-colors duration-100 cursor-pointer ${
                           activeDevice.eqMode === eq
-                            ? 'bg-sky-600 border-sky-500 text-white'
+                            ? 'bg-teal-600 border-teal-500 text-white'
                             : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                         }`}
                       >
@@ -371,7 +495,7 @@ export function RemoteConsoleView({
                           onClick={() => handleHapticSend('SET_INPUT', { input: inp })}
                           className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium border transition-colors duration-100 cursor-pointer ${
                             activeDevice.input === inp
-                              ? 'bg-sky-600 border-sky-500 text-white'
+                              ? 'bg-teal-600 border-teal-500 text-white'
                               : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                           }`}
                         >
@@ -393,7 +517,7 @@ export function RemoteConsoleView({
                     onClick={() => handleHapticSend('SET_FAN_SPEED', { speed })}
                     className={`h-12 rounded-xl text-xs font-medium capitalize border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                       activeDevice.fanSpeed === speed
-                        ? 'bg-sky-600 border-sky-500 text-white'
+                        ? 'bg-teal-600 border-teal-500 text-white'
                         : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                     }`}
                   >
@@ -429,7 +553,7 @@ export function RemoteConsoleView({
                   <button
                     type="button"
                     onClick={() => handleHapticSend('DPAD_OK')}
-                    className="h-11 rounded-lg bg-slate-700 hover:bg-sky-600 border border-slate-600 text-xs font-semibold cursor-pointer"
+                    className="h-11 rounded-lg bg-slate-700 hover:bg-teal-600 border border-slate-600 text-xs font-semibold cursor-pointer"
                   >
                     OK
                   </button>
@@ -545,7 +669,7 @@ export function RemoteConsoleView({
                           onClick={() => handleHapticSend('SET_INPUT', { input: inp })}
                           className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium border transition-colors duration-100 cursor-pointer ${
                             activeDevice.input === inp
-                              ? 'bg-sky-600 border-sky-500 text-white'
+                              ? 'bg-teal-600 border-teal-500 text-white'
                               : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                           }`}
                         >
@@ -599,7 +723,7 @@ export function RemoteConsoleView({
                   <button
                     type="button"
                     onClick={() => onRunMacro(macro)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
                     Run {macro.name}
@@ -654,6 +778,68 @@ export function RemoteConsoleView({
             </div>
           </section>
 
+          {/* Portable Remote Export */}
+          <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                  Portable Remote Export
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Download matching JSON, Flipper, LIRC, or IRPLUS files (synthesized simulator sample waveforms).
+                </p>
+              </div>
+              <div className="inline-flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 self-start sm:self-auto shrink-0" role="group" aria-label="Export scope">
+                <button
+                  type="button"
+                  onClick={() => setExportScope('active')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+                    exportScope === 'active'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Active Device
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportScope('all')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+                    exportScope === 'all'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  All Devices
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: 'json', label: 'Full JSON' },
+                { id: 'flipper', label: 'Flipper .ir' },
+                { id: 'lirc', label: 'LIRC .lircd.conf' },
+                { id: 'irplus', label: 'IRPLUS .irplus' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => triggerExport(item.id as 'json' | 'flipper' | 'lirc' | 'irplus')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            {exportNotice && (
+              <p className="text-xs font-mono text-teal-700 dark:text-teal-400" role="status">
+                {exportNotice}
+              </p>
+            )}
+          </section>
+
           {/* Serialized USB Command Queue Log */}
           <section className="space-y-3">
             <div className="flex items-baseline justify-between">
@@ -685,7 +871,7 @@ export function RemoteConsoleView({
                         <td className="py-2 px-4 text-slate-900 dark:text-slate-100 whitespace-nowrap">
                           {entry.deviceName}
                         </td>
-                        <td className="py-2 px-3 font-mono text-sky-700 dark:text-sky-400 whitespace-nowrap">
+                        <td className="py-2 px-3 font-mono text-teal-700 dark:text-teal-400 whitespace-nowrap">
                           {entry.command}
                         </td>
                         <td className="py-2 px-3 font-mono text-slate-500 whitespace-nowrap">

@@ -2,12 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzeSignalQuality,
+  evaluateConservativeRecovery,
   parseRawPulses,
+  parseRawPulsesPreserveZeros,
   prontoHexToRaw,
   rawToProntoHex,
   SAMPLE_IR_SIGNALS,
   toElkSmartFrameSummary,
   toFlipperIrFormat,
+  toIrplusXmlFormat,
+  toLircConfigFormat,
 } from './irCodec';
 
 test('rawToProntoHex and prontoHexToRaw round-trip within carrier rounding', () => {
@@ -26,7 +30,21 @@ test('parseRawPulses strips Flipper +/- signs and ignores invalid tokens', () =>
   assert.deepEqual(parsed, [9000, 4500, 560, 560]);
 });
 
-test('toFlipperIrFormat emits valid Flipper raw and parsed headers', () => {
+test('evaluateConservativeRecovery recovers intact leading NEC frame and rejects unrecoverable zeros', () => {
+  const necCorrupt = SAMPLE_IR_SIGNALS.find((s) => s.id === 'nec-corrupt-tail-recovery');
+  assert.ok(necCorrupt);
+  const preserved = parseRawPulsesPreserveZeros(necCorrupt.rawPulsesUs.join(' '));
+  assert.ok(preserved.includes(0));
+  const rec = evaluateConservativeRecovery(preserved);
+  assert.equal(rec.state, 'recovered_nec');
+  assert.equal(rec.usablePulses.length, 67);
+
+  const bad = evaluateConservativeRecovery([9000, 0, 500, 0, 400, 0]);
+  assert.equal(bad.state, 'invalid');
+  assert.equal(bad.usablePulses.length, 0);
+});
+
+test('toFlipperIrFormat, toLircConfigFormat, and toIrplusXmlFormat produce valid exports', () => {
   const rawOut = toFlipperIrFormat({
     name: 'Power On',
     protocol: 'NEC',
@@ -49,6 +67,22 @@ test('toFlipperIrFormat emits valid Flipper raw and parsed headers', () => {
   });
   assert.match(parsedOut, /type: parsed/);
   assert.match(parsedOut, /protocol: NEC/);
+
+  const lirc = toLircConfigFormat({
+    remoteName: 'boAt Speaker',
+    frequencyHz: 38000,
+    buttons: [{ label: 'Bass Up', pulsesUs: [9000, 4500, 560, 560] }],
+  });
+  assert.match(lirc, /begin raw_codes/);
+  assert.match(lirc, /name Bass_Up/);
+
+  const xml = toIrplusXmlFormat({
+    manufacturer: 'boAt',
+    model: 'Soundbar <IR>',
+    buttons: [{ label: 'Bass & Treble', pulsesUs: [9000, 4500, 560] }],
+  });
+  assert.match(xml, /WINLIRC_RAW/);
+  assert.match(xml, /Bass &amp; Treble/);
 });
 
 test('analyzeSignalQuality passes clean Samsung capture and fails noisy capture', () => {

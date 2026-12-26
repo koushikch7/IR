@@ -165,7 +165,18 @@ async def api_list_devices():
     from app.core.capture import usable
     devices=db.list_devices()
     for dev in devices:
-        for b in dev['buttons']:b['replayable']=bool(b['learned'] and usable(b['raw_pulses_us']))
+        for b in dev['buttons']:
+            raw=b.get('raw_pulses_us') or []
+            clean=usable(raw) if b.get('learned') else []
+            b['replayable']=bool(b.get('learned') and clean)
+            if not b.get('learned'):
+                b['capture_state']='unlearned'
+            elif not clean:
+                b['capture_state']='invalid'
+            elif len(clean)!=len(raw):
+                b['capture_state']='recovered_nec'
+            else:
+                b['capture_state']='usable'
     return {"devices": devices}
 
 
@@ -304,6 +315,7 @@ async def api_learn_button(device_id: str, key_slug: str, request: Request):
             "button": btn,
             "quality_score": signal.quality_score,
             "quality_status": signal.quality_status,
+            "capture_state": "usable",
             "issues": signal.issues,
             "simulated": signal.simulated,
         }
@@ -336,22 +348,33 @@ async def oauth_authorize_form(
         raise HTTPException(status_code=400, detail="Redirect URI is not allowed for this Google Home project.")
     safe = html.escape
     return HTMLResponse(
-        f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Link Ocrustar IR to Google Home</title>
-        <style>body{{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
-        .card{{background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:28px;max-width:380px;width:100%}}
-        input,button{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;font-size:14px}}
-        input{{border:1px solid #94a3b8;margin:8px 0 16px}}button{{background:#0369a1;color:#fff;border:none;font-weight:600;cursor:pointer}}</style></head>
-        <body><div class="card"><h2 style="margin-top:0">Link Google Home</h2>
-        <p style="font-size:13px;color:#475569">Enter your server admin password to allow Google Home to control all IR appliances and exposed buttons.</p>
+        f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>IR Console · Link Google Home</title>
+        <style>
+        :root{{--bg:#f4f7f6;--paper:#ffffff;--line:#d4dfdc;--ink:#112a33;--dim:#48626b;--accent:#0f6b5a;--accent-hover:#0c5447;--input-bg:#ffffff;--input-line:#9fb2ad}}
+        @media(prefers-color-scheme:dark){{:root{{--bg:#0b161b;--paper:#12232b;--line:#243b45;--ink:#ebf2f0;--dim:#96aeb5;--accent:#34b89b;--accent-hover:#29a187;--input-bg:#0d1b22;--input-line:#35525e}}}}
+        *{{box-sizing:border-box}}body{{font:15px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
+        .card{{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:28px;max-width:400px;width:100%}}
+        small{{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--accent);margin-bottom:6px}}
+        h1{{font-size:22px;margin:0 0 8px;letter-spacing:-.02em}}p{{font-size:14px;color:var(--dim);margin:0 0 18px}}
+        label{{display:block;font-size:13px;font-weight:600;margin-bottom:6px}}
+        input,button{{width:100%;font:inherit;padding:11px 12px;border-radius:8px}}
+        input{{background:var(--input-bg);color:var(--ink);border:1px solid var(--input-line);margin-bottom:16px}}
+        button{{background:var(--accent);color:#06201b;border:none;font-weight:600;cursor:pointer;min-height:44px}}
+        @media(prefers-color-scheme:light){{button{{color:#ffffff}}}}
+        button:hover{{background:var(--accent-hover)}}
+        input:focus-visible,button:focus-visible{{outline:2px solid var(--accent);outline-offset:2px}}
+        </style></head>
+        <body><div class="card"><small>IR Console · Google Home</small><h1>Link your account</h1>
+        <p>Enter your controller admin password to allow Google Home to control eligible appliances and voice-enabled buttons.</p>
         <form method="post" action="/oauth/authorize">
         <input type="hidden" name="client_id" value="{safe(client_id)}">
         <input type="hidden" name="redirect_uri" value="{safe(redirect_uri)}">
         <input type="hidden" name="state" value="{safe(state)}">
         <input type="hidden" name="code_challenge" value="{safe(code_challenge)}">
         <input type="hidden" name="code_challenge_method" value="{safe(code_challenge_method)}">
-        <label style="font-size:12px;font-weight:600">Admin Password</label>
-        <input type="password" name="password" required autocomplete="current-password">
+        <label for="pw">Admin password</label>
+        <input id="pw" type="password" name="password" required autocomplete="current-password">
         <button type="submit">Authorize Google Home</button></form></div></body></html>"""
     )
 
@@ -429,9 +452,11 @@ async def google_fulfillment(request: Request):
 
     if intent == "action.devices.SYNC":
         reply=build_sync_payload(request_id, user_id, db)
-        import logging
+        import logging, datetime
         listing=reply['payload']['devices']; scenes=sum(d['type']=='action.devices.types.SCENE' for d in listing)
-        logging.getLogger('uvicorn.error').info('Google SYNC: %d appliances, %d scenes',len(listing)-scenes,scenes)
+        appliances=len(listing)-scenes
+        app.state.last_google_sync={'timestamp':datetime.datetime.now(datetime.timezone.utc).isoformat(),'appliances':appliances,'scenes':scenes}
+        logging.getLogger('uvicorn.error').info('Google SYNC: %d appliances, %d scenes',appliances,scenes)
         return reply
 
     if intent == "action.devices.QUERY":

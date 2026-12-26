@@ -20,18 +20,22 @@ def library(path):
 def render(path):
     chunks=[]
     for d in library(path)['devices']:
-        did=escape(d['id'],quote=True);name=escape(d['name']);buttons=d['buttons'];placed=[];other=[]
+        did=escape(d['id'],quote=True);name=escape(d['name']);room=escape(d.get('room') or 'Room');buttons=d['buttons'];placed=[];other=[]
         for b in buttons:
             style=f' style="grid-row:{int(b["row"])};grid-column:{int(b["col"])}"' if b['row'] and b['col'] else ''
             pulses=usable(b['raw_pulses_us']); label=escape(b['label']);target=escape(b['key'],quote=True)
             if pulses:
-                control=f'<button type="button" data-send-device="{did}" data-send-key="{target}"{style}>{label}'+(' (recovered frame)' if len(pulses)!=len(b['raw_pulses_us']) else '')+'</button>'
+                recovered=len(pulses)!=len(b['raw_pulses_us'])
+                cls=' class="recovered-key"' if recovered else ''
+                control=f'<button type="button"{cls} data-send-device="{did}" data-send-key="{target}"{style}>{label}'+(' · Recovered' if recovered else '')+'</button>'
             else:
                 control=f'<button type="button" data-repair-device="{did}" data-repair-key="{target}"{style}>{label} · Re-learn</button>'
             (placed if style else other).append(control)
-        ok=sum(bool(usable(b['raw_pulses_us'])) for b in buttons); slug=re.sub(r'[^a-zA-Z0-9_-]','_',d['id']); links=' · '.join(f'<a download="{slug}.{ext}" href="/exports/file/{quote(d["id"],safe="")}/{slug}.{ext}">{title} (.{ext})</a>' for title,ext in [('Flipper Zero','ir'),('LIRC','lircd.conf'),('IRPLUS','irplus')]) if ok else 'Re-learn at least one button to enable mobile downloads.'
-        chunks.append(f'<details class="remote-card" data-library-id="{did}"><summary>{name} · {len(buttons)} saved · {len(buttons)-ok} need re-learning</summary><p>{links}</p><small>Mobile files include {ok} usable signals. Full JSON keeps every original capture.</small>'+('<div class="grid">'+''.join(placed)+'</div>' if placed else '')+('<div class="commands">'+''.join(other)+'</div>' if other else '')+'</details>')
-    return ''.join(chunks) or '<p>No configured remotes.</p>'
+        ok=sum(bool(usable(b['raw_pulses_us'])) for b in buttons); bad=len(buttons)-ok; slug=re.sub(r'[^a-zA-Z0-9_-]','_',d['id']); links=' · '.join(f'<a download="{slug}.{ext}" href="/exports/file/{quote(d["id"],safe="")}/{slug}.{ext}">{title} (.{ext})</a>' for title,ext in [('Flipper Zero','ir'),('LIRC','lircd.conf'),('IRPLUS','irplus')]) if ok else 'Re-learn at least one button to enable mobile downloads.'
+        search_terms=escape(' '.join([d['name'],d.get('room',''),*(b['label'] for b in buttons)]).lower(),quote=True)
+        meta=f'{room} · {len(buttons)} saved'+(f' · {bad} need re-learning' if bad else ' · All usable')
+        chunks.append(f'<details class="remote-card" data-library-id="{did}" data-search="{search_terms}"><summary><span>{name}</span><span class="card-meta">{meta}</span></summary><div class="card-exports">{links}</div><p class="card-note">Mobile files include {ok} usable signals. Full JSON keeps every original capture.</p>'+('<div class="grid">'+''.join(placed)+'</div>' if placed else '')+('<div class="commands">'+''.join(other)+'</div>' if other else '')+'</details>')
+    return ''.join(chunks) or '<p class="empty-state">No configured remotes yet. Add a device in Learn a remote or Remote studio.</p>'
 
 def install(app,path):
     @app.get('/remote-library',response_class=HTMLResponse)

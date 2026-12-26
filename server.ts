@@ -1,4 +1,5 @@
 import express from 'express';
+import http from 'http';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
@@ -7,8 +8,24 @@ import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
 
+function getCliArg(name: string): string | undefined {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === name && argv[i + 1] && !argv[i + 1].startsWith('--')) {
+      return argv[i + 1];
+    }
+    if (arg.startsWith(`${name}=`)) {
+      return arg.slice(name.length + 1);
+    }
+  }
+  return undefined;
+}
+
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+const cliPort = Number(getCliArg('--port'));
+const PORT = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT) || 3000;
+const HOST = getCliArg('--host') || process.env.HOST || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 app.use(express.json({ limit: '8mb' }));
@@ -285,12 +302,22 @@ app.post('/api/ai/architecture-review', async (req, res) => {
 });
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+  let viteInstance: { close: () => Promise<void> } | null = null;
+
   if (!IS_PROD) {
+    const hmrEnabled = process.env.DISABLE_HMR !== 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrEnabled ? { server: httpServer } : false,
+        watch: hmrEnabled ? {} : null,
+        allowedHosts: ['.run.app', 'localhost', '127.0.0.1'],
+      },
       appType: 'spa',
     });
+    viteInstance = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
@@ -305,9 +332,27 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Ocrustar Studio server listening on http://0.0.0.0:${PORT}`);
+  httpServer.on('error', (err) => {
+    console.error(`Failed to bind server on ${HOST}:${PORT}:`, err);
+    process.exit(1);
   });
+
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`Ocrustar Studio server listening on http://${HOST}:${PORT}`);
+  });
+
+  const shutdown = async () => {
+    try {
+      await viteInstance?.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

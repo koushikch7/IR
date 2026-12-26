@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQueryResponse, buildSyncResponse, executeGoogleCommand } from './googleHome';
+import { buildCt108SyncResponse, buildQueryResponse, buildSyncResponse, executeGoogleCommand } from './googleHome';
 import { INITIAL_DEVICES, SCENE_MACROS } from './stateEngine';
 
 test('buildSyncResponse maps devices, scenes, and actionable button scenes', () => {
@@ -17,6 +17,18 @@ test('buildSyncResponse maps devices, scenes, and actionable button scenes', () 
 
   const scene = sync.payload.devices.find((d) => d.id === 'scene-movie-mode');
   assert.equal(scene?.type, 'action.devices.types.SCENE');
+});
+
+test('buildCt108SyncResponse enforces one-way CT108 traits and count-only summary', () => {
+  const sync = buildCt108SyncResponse('req-ct', 'user-1', INITIAL_DEVICES);
+  assert.ok(sync.counts.appliances >= 4);
+  assert.ok(sync.counts.scenes >= 8);
+  const speaker = sync.payload.devices.find((d) => d.id === 'boat-speaker');
+  assert.equal(speaker?.willReportState, false);
+  assert.equal(speaker?.attributes?.commandOnlyVolume, true);
+  assert.equal(speaker?.traits.includes('action.devices.traits.OnOff'), false);
+  const proj = sync.payload.devices.find((d) => d.id === 'living-projector');
+  assert.equal(proj?.attributes?.commandOnlyOnOff, true);
 });
 
 test('buildQueryResponse projects AC and TV state cleanly', () => {

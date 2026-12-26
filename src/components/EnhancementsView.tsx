@@ -28,7 +28,7 @@ interface AdvisorResult {
 const PRIORITY_STYLE: Record<PriorityLevel, string> = {
   Critical: 'text-red-700 dark:text-red-400',
   High: 'text-amber-700 dark:text-amber-400',
-  Recommended: 'text-sky-700 dark:text-sky-400',
+  Recommended: 'text-teal-700 dark:text-teal-400',
 };
 
 export function EnhancementsView({
@@ -121,7 +121,7 @@ export function EnhancementsView({
           <button
             type="button"
             onClick={onAdoptAllCritical}
-            className="px-4 py-2 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
             Adopt All Critical
           </button>
@@ -142,7 +142,7 @@ export function EnhancementsView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search gaps, controls, OAuth, autosuspend, HVAC..."
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
 
@@ -154,7 +154,7 @@ export function EnhancementsView({
               id="priority-filter"
               value={selectedPriority}
               onChange={(e) => setSelectedPriority(e.target.value as 'All' | PriorityLevel)}
-              className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600"
+              className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
             >
               <option value="All">All priorities</option>
               <option value="Critical">Critical only</option>
@@ -249,7 +249,7 @@ export function EnhancementsView({
                     <p className="text-slate-700 dark:text-slate-300">{item.originalSpecGap}</p>
                   </div>
                   <div className="space-y-1">
-                    <p className="font-semibold text-sky-700 dark:text-sky-400">
+                    <p className="font-semibold text-teal-700 dark:text-teal-400">
                       Recommended Enterprise Upgrade
                     </p>
                     <p className="text-slate-900 dark:text-slate-100">{item.enterpriseUpgrade}</p>
@@ -291,7 +291,7 @@ export function EnhancementsView({
             rows={2}
             value={advisorQuestion}
             onChange={(e) => setAdvisorQuestion(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600"
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
             placeholder="Ask about udev permissions, Daikin checksums, Cloudflare Tunnel, backup schedules..."
           />
           <div className="flex items-center justify-between gap-3">
@@ -301,7 +301,7 @@ export function EnhancementsView({
             <button
               type="submit"
               disabled={advisorLoading}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               {advisorLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               {advisorLoading ? 'Reviewing...' : 'Run Architecture Review'}
@@ -337,7 +337,7 @@ export function EnhancementsView({
                     {rec.title}
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{rec.action}</p>
-                  <p className="text-[11px] font-mono text-sky-700 dark:text-sky-400">
+                  <p className="text-[11px] font-mono text-teal-700 dark:text-teal-400">
                     Verify: {rec.verificationCheck}
                   </p>
                 </div>

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Copy, Check, Play } from 'lucide-react';
-import { buildQueryResponse, buildSyncResponse, executeGoogleCommand } from '../utils/googleHome';
+import { buildCt108SyncResponse, buildQueryResponse, buildSyncResponse, executeGoogleCommand } from '../utils/googleHome';
 import { SCENE_MACROS, VirtualDeviceState } from '../utils/stateEngine';
 
 interface GoogleHomeMcpViewProps {
@@ -17,14 +17,15 @@ const MCP_TOOLS = [
 ];
 
 const OAUTH_STEPS = [
-  'Google Home opens /oauth/authorize with S256 code_challenge, state, and pinned redirect_uri.',
-  'Admin authenticates with Passkey/WebAuthn (or strong password + TOTP) and approves device scope.',
-  'Container returns one-time 60s auth code; /oauth/token verifies PKCE code_verifier.',
-  'Server issues short-lived RS256 JWT (15m) signed via rotating JWKS kid + rotating refresh token.',
-  'Refresh token reuse automatically revokes the entire token family and records an HMAC audit entry.',
+  'Google Home opens /oauth/authorize with state, client_id, and pinned Google redirect URI.',
+  'Admin signs into IR Console (session cookie scoped with __Host- prefix) and explicitly approves access.',
+  'Controller issues a one-time authorization code; /oauth/token accepts both client_secret_basic and client_secret_post.',
+  'Server validates the configured random client secret (minimum 8 chars; long random secret recommended) and returns bearer tokens.',
+  'SYNC logs count-only diagnostics (appliance count, scene count, timestamp) without tokens, secrets, or raw IR captures.',
 ];
 
 export function GoogleHomeMcpView({ devices, onApplyGoogleDevices }: GoogleHomeMcpViewProps) {
+  const [contractMode, setContractMode] = useState<'ct108' | 'virtual'>('ct108');
   const [activeIntent, setActiveIntent] = useState<'SYNC' | 'QUERY' | 'EXECUTE'>('SYNC');
   const [targetDeviceId, setTargetDeviceId] = useState(devices[1]?.id ?? 'living-ac');
   const [execCommand, setExecCommand] = useState('action.devices.commands.ThermostatTemperatureSetpoint');
@@ -32,16 +33,31 @@ export function GoogleHomeMcpView({ devices, onApplyGoogleDevices }: GoogleHomeM
   const [volumeParam, setVolumeParam] = useState(32);
   const [inputParam, setInputParam] = useState('HDMI 2');
   const [lastPayload, setLastPayload] = useState<string>(() =>
-    JSON.stringify(buildSyncResponse('req-sync-001', 'home-owner-01', devices, SCENE_MACROS), null, 2),
+    JSON.stringify(buildCt108SyncResponse('req-sync-ct108', 'home-owner-01', devices), null, 2),
   );
   const [copied, setCopied] = useState(false);
+
+  const ct108Sync = useMemo(() => buildCt108SyncResponse('req-sync-ct108', 'home-owner-01', devices), [devices]);
+
+  function handleContractSwitch(mode: 'ct108' | 'virtual') {
+    setContractMode(mode);
+    setActiveIntent('SYNC');
+    const res =
+      mode === 'ct108'
+        ? buildCt108SyncResponse('req-sync-ct108', 'home-owner-01', devices)
+        : buildSyncResponse('req-sync-001', 'home-owner-01', devices, SCENE_MACROS);
+    setLastPayload(JSON.stringify(res, null, 2));
+  }
 
   function triggerIntent(intent: 'SYNC' | 'QUERY' | 'EXECUTE') {
     setActiveIntent(intent);
     const reqId = `req-${intent.toLowerCase()}-${Date.now().toString().slice(-4)}`;
 
     if (intent === 'SYNC') {
-      const res = buildSyncResponse(reqId, 'home-owner-01', devices, SCENE_MACROS);
+      const res =
+        contractMode === 'ct108'
+          ? buildCt108SyncResponse(reqId, 'home-owner-01', devices)
+          : buildSyncResponse(reqId, 'home-owner-01', devices, SCENE_MACROS);
       setLastPayload(JSON.stringify(res, null, 2));
       return;
     }
@@ -79,14 +95,69 @@ export function GoogleHomeMcpView({ devices, onApplyGoogleDevices }: GoogleHomeM
 
   return (
     <div className="space-y-8">
-      <div className="space-y-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
-          Google Home Fulfillment & MCP Server
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Test live Cloud-to-Cloud Smart Home JSON intents against your virtual appliance state, inspect OAuth 2.0 + PKCE hardening, and review scoped MCP tool permissions.
-        </p>
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+            Google Home Fulfillment &amp; MCP Server
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Compare the live CT108 one-way Cloud-to-Cloud SYNC contract against virtual state previews, and review OAuth token handling and MCP tool scopes.
+          </p>
+        </div>
+
+        <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 self-start md:self-auto shrink-0" role="group" aria-label="Google Home contract mode">
+          <button
+            type="button"
+            onClick={() => handleContractSwitch('ct108')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+              contractMode === 'ct108'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            CT108 One-Way Contract
+          </button>
+          <button
+            type="button"
+            onClick={() => handleContractSwitch('virtual')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+              contractMode === 'virtual'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Virtual State Preview
+          </button>
+        </div>
       </div>
+
+      {/* Count-Only SYNC Diagnostics Summary */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Count-only SYNC diagnostics">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Appliances</p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+            {ct108Sync.counts.appliances}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Button Scenes</p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+            {ct108Sync.counts.scenes}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">State Reporting</p>
+          <p className="mt-1 text-lg font-semibold font-mono text-slate-900 dark:text-slate-50">
+            {contractMode === 'ct108' ? 'Off' : 'Simulated'}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Token Auth</p>
+          <p className="mt-1 text-lg font-semibold font-mono text-teal-700 dark:text-teal-400">
+            Basic or Form
+          </p>
+        </div>
+      </section>
 
       {/* Interactive Fulfillment Simulator */}
       <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
@@ -99,7 +170,7 @@ export function GoogleHomeMcpView({ devices, onApplyGoogleDevices }: GoogleHomeM
                 onClick={() => triggerIntent(intent)}
                 className={`px-4 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                   activeIntent === intent
-                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-600 dark:border-sky-600'
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-500 dark:text-slate-950 dark:border-teal-500'
                     : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700'
                 }`}
               >
@@ -207,7 +278,7 @@ export function GoogleHomeMcpView({ devices, onApplyGoogleDevices }: GoogleHomeM
             <button
               type="button"
               onClick={() => triggerIntent('EXECUTE')}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-lg cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 rounded-lg cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
               Dispatch
@@ -220,16 +291,69 @@ export function GoogleHomeMcpView({ devices, onApplyGoogleDevices }: GoogleHomeM
         </pre>
       </section>
 
+      {/* CT108 Native Exposure & Constraints Table */}
+      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
+            CT108 Native Exposure &amp; Constraints
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            One-way IR: command-only traits, zero fabricated state
+          </p>
+        </div>
+        <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
+              <tr>
+                <th className="text-left py-2.5 px-3 font-semibold">Appliance</th>
+                <th className="text-left py-2.5 px-3 font-semibold">Traits</th>
+                <th className="text-left py-2.5 px-3 font-semibold">CT108 Constraint</th>
+                <th className="text-right py-2.5 px-3 font-semibold">Button Scenes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {devices.map((d) => {
+                const entry = ct108Sync.payload.devices.find((x) => x.id === d.id);
+                const sceneCount = ct108Sync.payload.devices.filter((x) => x.id.startsWith(`btn::${d.id}::`)).length;
+                const traits = entry ? entry.traits.map((t) => t.split('.').pop()).join(', ') : 'None (scenes only)';
+                const notes: string[] = [];
+                if (entry?.attributes?.commandOnlyVolume) notes.push('commandOnlyVolume (±1–5 relative)');
+                if (entry?.attributes?.commandOnlyFanSpeed) notes.push('commandOnlyFanSpeed');
+                if (entry?.attributes?.commandOnlyOnOff) notes.push('commandOnlyOnOff (discrete pair)');
+                else if (entry) notes.push('No discrete power pair');
+                else notes.push('Needs discrete power or voice pair');
+                return (
+                  <tr key={d.id}>
+                    <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      {d.name}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-teal-700 dark:text-teal-400 whitespace-nowrap">
+                      {traits}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
+                      {notes.join(' · ')}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {sceneCount}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* OAuth Hardening + MCP Tool Matrix */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
-            Hardened OAuth 2.0 + PKCE Flow
+            Hardened OAuth 2.0 Flow (CT108)
           </h2>
           <ol className="space-y-3 text-xs text-slate-700 dark:text-slate-300">
             {OAUTH_STEPS.map((step, i) => (
               <li key={i} className="flex gap-3 leading-relaxed">
-                <span className="font-mono font-semibold text-sky-700 dark:text-sky-400 tabular-nums shrink-0">
+                <span className="font-mono font-semibold text-teal-700 dark:text-teal-400 tabular-nums shrink-0">
                   0{i + 1}
                 </span>
                 <span>{step}</span>
@@ -261,7 +385,7 @@ export function GoogleHomeMcpView({ devices, onApplyGoogleDevices }: GoogleHomeM
                     <td className="py-2.5 px-3 font-mono font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                       {tool.name}
                     </td>
-                    <td className="py-2.5 px-3 font-mono text-sky-700 dark:text-sky-400 whitespace-nowrap">
+                    <td className="py-2.5 px-3 font-mono text-teal-700 dark:text-teal-400 whitespace-nowrap">
                       {tool.scope}
                     </td>
                     <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">

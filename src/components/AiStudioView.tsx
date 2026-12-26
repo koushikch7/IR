@@ -318,7 +318,7 @@ export function AiStudioView() {
             type="button"
             onClick={handleIdentify}
             disabled={loading}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
             {loading ? 'Analyzing Remote...' : mode === 'vision' ? 'Identify Remote Photo' : 'Match Pulse Fingerprint'}
@@ -348,7 +348,7 @@ export function AiStudioView() {
             <>
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div>
-                  <p className="text-xs text-sky-700 dark:text-sky-400 font-medium">
+                  <p className="text-xs text-teal-700 dark:text-teal-400 font-medium">
                     {result.category} · {result.protocolRecommendation}
                   </p>
                   <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-50">
@@ -398,7 +398,7 @@ export function AiStudioView() {
                         <tr key={i}>
                           <td className="py-2 px-3 font-medium text-slate-900 dark:text-slate-100">{btn.label}</td>
                           <td className="py-2 px-3 text-slate-600 dark:text-slate-400">{btn.group}</td>
-                          <td className="py-2 px-3 font-mono text-sky-700 dark:text-sky-400">{btn.googleMapping}</td>
+                          <td className="py-2 px-3 font-mono text-teal-700 dark:text-teal-400">{btn.googleMapping}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -436,7 +436,7 @@ export function AiStudioView() {
           <button
             type="button"
             onClick={runAlignmentSweep}
-            className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-lg whitespace-nowrap cursor-pointer"
+            className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg whitespace-nowrap cursor-pointer"
           >
             Simulate Test Blast Sweep
           </button>
@@ -446,7 +446,7 @@ export function AiStudioView() {
           <div className="md:col-span-5 space-y-3">
             <label htmlFor="dongle-yaw" className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
               <span>Dongle Aim Angle</span>
-              <span className="font-mono tabular-nums text-sky-700 dark:text-sky-400">{dongleYaw}°</span>
+              <span className="font-mono tabular-nums text-teal-700 dark:text-teal-400">{dongleYaw}°</span>
             </label>
             <input
               id="dongle-yaw"
@@ -455,13 +455,13 @@ export function AiStudioView() {
               max={60}
               value={dongleYaw}
               onChange={(e) => setDongleYaw(Number(e.target.value))}
-              className="w-full accent-sky-700"
+              className="w-full accent-teal-700"
             />
             <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50 dark:bg-slate-950 p-3">
               <svg viewBox="0 0 260 150" className="w-full h-36" role="img" aria-label="Room IR beam coverage diagram">
                 {/* 120-degree IR emitter cone */}
                 <g transform={`translate(130, 128) rotate(${dongleYaw})`}>
-                  <path d="M 0 0 L -88 -95 A 128 128 0 0 1 88 -95 Z" fill="rgba(3, 105, 161, 0.14)" stroke="rgba(3, 105, 161, 0.55)" strokeWidth="1" />
+                  <path d="M 0 0 L -88 -95 A 128 128 0 0 1 88 -95 Z" fill="rgba(15, 107, 90, 0.14)" stroke="rgba(15, 107, 90, 0.55)" strokeWidth="1" />
                   <rect x="-8" y="-4" width="16" height="12" rx="3" fill="#0f172a" />
                 </g>
                 {targets.map((t) => {
