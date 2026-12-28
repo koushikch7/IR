@@ -31,9 +31,9 @@ def native(dev):
     return traits,attrs,keys,speeds
 
 
-def build_sync_payload(request_id: str, user_id: str, db: Database) -> dict[str, Any]:
+def build_sync_payload(request_id: str, user_id: str, db: Database, ids=None) -> dict[str, Any]:
     sync_devices: list[dict[str, Any]] = []
-    for dev in db.list_devices():
+    for dev in db.list_devices(ids):
         buttons = dev.get("buttons", [])
         traits,attrs,_,_=native(dev)
         if traits:
@@ -65,8 +65,8 @@ def build_sync_payload(request_id: str, user_id: str, db: Database) -> dict[str,
     return {"requestId": request_id, "payload": {"agentUserId": user_id, "devices": sync_devices}}
 
 
-def build_query_payload(request_id, target_ids, db, online=True):
-    advertised={d['id'] for d in build_sync_payload('', '', db)['payload']['devices']}
+def build_query_payload(request_id, target_ids, db, online=True, ids=None):
+    advertised={d['id'] for d in build_sync_payload('', '', db, ids)['payload']['devices']}
     states={k:({'online':online,'status':'SUCCESS' if online else 'OFFLINE'} if k in advertised else {'online':False,'status':'ERROR','errorCode':'deviceNotFound'}) for k in target_ids}
     return {'requestId':request_id,'payload':{'devices':states}}
 
@@ -142,6 +142,7 @@ async def handle_execute(
     commands: list[dict[str, Any]],
     db: Database,
     transceiver: IRTransceiverPort,
+    ids=None,
 ) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
 
@@ -151,6 +152,10 @@ async def handle_execute(
 
         for target in target_devices:
             tid = str(target.get("id", ""))
+            device_id = tid.split('::', 2)[1] if tid.startswith('btn::') else tid
+            if ids is not None and device_id not in ids:
+                results.append({'ids':[tid], 'status':'ERROR', 'errorCode':'deviceNotFound'})
+                continue
             for exe in executions:
                 cname = str(exe.get("command", ""))
                 params = exe.get("params") or {}

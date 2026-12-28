@@ -1,72 +1,3 @@
-:root {
-  color-scheme: light;
-  --bg: #f4f7f6;
-  --surface: #ffffff;
-  --surface-subtle: #edf2f0;
-  --line: #d4dfdc;
-  --line-strong: #b4c7c2;
-  --ink: #112a33;
-  --ink-soft: #48626b;
-  --accent: #0f6b5a;
-  --accent-hover: #0c5447;
-  --accent-ink: #ffffff;
-  --accent-wash: #e5f3ef;
-  --ok: #15803d;
-  --ok-wash: #eaf6ee;
-  --warn: #b45309;
-  --warn-wash: #fef4e6;
-  --danger: #b91c1c;
-  --danger-wash: #fdecec;
-  --nav-bg: #ffffff;
-  --nav-active-bg: #e5f3ef;
-  --nav-active-ink: #0c5447;
-  --remote-shell: #182931;
-  --remote-shell-border: #2c434d;
-  --remote-slot-ink: #9ab3bc;
-  --remote-slot-border: #4e6873;
-  --tile-bg: #f4f8f6;
-  --tile-ink: #122d36;
-  --tile-border: #c5d4cf;
-  --input-bg: #ffffff;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #0b161b;
-  --surface: #12232b;
-  --surface-subtle: #182e38;
-  --line: #243b45;
-  --line-strong: #35525e;
-  --ink: #ebf2f0;
-  --ink-soft: #96aeb5;
-  --accent: #34b89b;
-  --accent-hover: #29a187;
-  --accent-ink: #06201b;
-  --accent-wash: #143632;
-  --ok: #4ade80;
-  --ok-wash: #122d22;
-  --warn: #fbbf24;
-  --warn-wash: #2f2412;
-  --danger: #f87171;
-  --danger-wash: #31171a;
-  --nav-bg: #0f1e25;
-  --nav-active-bg: #173a37;
-  --nav-active-ink: #89e8cf;
-  --remote-shell: #0a1419;
-  --remote-shell-border: #2b4450;
-  --remote-slot-ink: #86a3ae;
-  --remote-slot-border: #3d5a66;
-  --tile-bg: #1a313b;
-  --tile-ink: #ebf2f0;
-  --tile-border: #35525e;
-  --input-bg: #0d1b22;
-}
-
 * {
   box-sizing: border-box;
 }
@@ -907,3 +838,7 @@ dialog.app-dialog p {
     animation-duration: 0.01ms !important;
   }
 }
+/* Preview handset: a single remote, grouped by real learned capabilities. */
+.handset{max-width:390px;margin:1.4rem auto;background:linear-gradient(155deg,#354754,#17262f 70%);border:3px solid #596a72;border-radius:32px;padding:22px;color:#f4fbf9;box-shadow:0 12px 24px #101d202b,inset 0 1px 1px #93a5a9}.handset header{display:flex;gap:14px;align-items:center}.handset h2{margin:0;color:#fff}.handset small,.handset .telemetry{color:#c2d8dc;font-size:.82rem}.signalmark{background:#173f41;color:#83e6c7;border-radius:50%;width:40px;height:40px;display:grid;place-items:center}.handset h3{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:#c2d8dc;border-top:1px solid #58676e;padding-top:.9rem;margin:1rem 0 .45rem}.handkeys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45rem}.handkeys button{min-height:44px;background:#e1eae8;color:#182e36;border:0;border-radius:12px;box-shadow:0 3px 0 #101a20;padding:5px;overflow-wrap:anywhere}.handkeys button:active{transform:translateY(2px)}.dpad button{border-radius:24px;background:#a9e6d5}.handkeys button:disabled{opacity:.45}.telemetry{margin:.6rem 0}.content section[hidden]{display:none!important}#handsetChoice{max-width:390px}
+/* Concentrate the everyday workflow on device selection and a single handset. */
+.preview-tag{background:#533701;color:#fff3cf;text-align:center;font:600 .78rem/1.5 system-ui;letter-spacing:.04em;padding:.35rem}.control-desk{display:grid;grid-template-columns:minmax(145px,1fr) minmax(225px,1.45fr);align-items:start;gap:clamp(12px,3vw,36px);margin-block:1.2rem}.device-inspector{background:var(--surface-subtle);border:1px solid var(--line);border-radius:var(--radius-lg);padding:clamp(14px,2vw,24px)}.device-inspector h2{margin:0 0 1rem;font-size:1rem}.device-inspector select,.device-inspector button{width:100%;min-height:44px}.readiness{display:grid;gap:.35rem;margin:1.2rem 0}.readiness strong{font-variant-numeric:tabular-nums}.readiness small,.preset-note{color:var(--ink-soft)}progress{accent-color:var(--accent);height:.5rem;width:100%}.control-desk .handset{width:100%;margin:0 auto;box-sizing:border-box}.handset header{border-bottom:1px solid #577076;padding-bottom:.7rem}.handset .signalmark{flex:none}.handset h3{letter-spacing:.15em}#remote[data-kind=FAN] .signalmark{color:#a4ddff}#remote[data-kind=SPEAKER] .signalmark{color:#ffd19c}.preset-note{border-inline-start:3px solid var(--accent);padding:.4rem .8rem;background:var(--accent-wash);border-radius:4px}#starterChoice{max-width:100%}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.sidenav [aria-current=true]{box-shadow:inset 3px 0 var(--accent)}@media(max-width:850px){.control-desk{grid-template-columns:1fr}.device-inspector{max-width:390px;width:100%;box-sizing:border-box;justify-self:center}.device-inspector h2{margin-bottom:.4rem}.readiness{margin:.65rem 0}.handset{max-width:390px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}

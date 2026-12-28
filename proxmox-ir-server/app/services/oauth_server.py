@@ -50,9 +50,10 @@ class OAuthService:
         redirect_uri: str,
         code_challenge: str | None = None,
         code_challenge_method: str | None = None,
+        subject: str = "admin",
     ) -> str:
         code = secrets.token_urlsafe(32)
-        self.db.save_oauth_code(code, client_id, redirect_uri, code_challenge, code_challenge_method)
+        self.db.save_oauth_code(code, client_id, redirect_uri, code_challenge, code_challenge_method, subject=subject)
         return code
 
     @staticmethod
@@ -68,13 +69,13 @@ class OAuthService:
         return hmac.compare_digest(code_verifier, challenge)
 
     def issue_tokens(self, user_id: str, client_id: str) -> dict[str, str | int]:
+        refresh_token = secrets.token_urlsafe(40)
         now = int(time.time())
         access_token = jwt.encode(
-            {"sub": user_id, "aud": client_id, "iat": now, "exp": now + 3600, "scope": "smart_home"},
+            {"sub": user_id, "aud": client_id, "iat": now, "exp": now + 3600, "scope": "smart_home", "link": hashlib.sha256(refresh_token.encode()).hexdigest()},
             self.jwt_secret,
             algorithm="HS256",
         )
-        refresh_token = secrets.token_urlsafe(40)
         self.db.store_refresh_token(refresh_token, user_id, client_id)
         return {
             "token_type": "Bearer",
@@ -100,7 +101,8 @@ class OAuthService:
             raise PermissionError("OAuth client or redirect URI mismatch.")
         if not self._verify_pkce(code_verifier, record.get("code_challenge"), record.get("code_challenge_method")):
             raise PermissionError("PKCE verification failed.")
-        return self.issue_tokens("home-owner", client_id)
+        if not record["subject"]: raise PermissionError("Relink account")
+        return self.issue_tokens(record["subject"], client_id)
 
     def refresh(self, refresh_token: str, client_id: str, client_secret: str) -> dict[str, str | int]:
         if not self.verify_client(client_id, client_secret):
@@ -111,7 +113,7 @@ class OAuthService:
             raise PermissionError("Refresh token is invalid, expired, or reused.")
         now = int(time.time())
         access_token = jwt.encode(
-            {"sub": user_id, "aud": client_id, "iat": now, "exp": now + 3600, "scope": "smart_home"},
+            {"sub": user_id, "aud": client_id, "iat": now, "exp": now + 3600, "scope": "smart_home", "link": hashlib.sha256(new_refresh.encode()).hexdigest()},
             self.jwt_secret,
             algorithm="HS256",
         )
@@ -134,6 +136,7 @@ class OAuthService:
                 audience=self.client_id, options={"require": ["exp","iat","aud","sub"]},
             )
             if payload.get("scope") != "smart_home": raise PermissionError("Invalid scope")
+            if not self.db.active_link(payload.get("link"), payload["sub"]): raise PermissionError("Inactive account link")
             return str(payload["sub"])
         except jwt.PyJWTError as exc:
             raise PermissionError(f"Invalid access token: {exc}") from exc

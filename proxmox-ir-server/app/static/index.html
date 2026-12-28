@@ -4,54 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>IR Console</title>
-  <script>
-    (function(){
-      try {
-        var saved = localStorage.getItem('ir_console_theme');
-        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      } catch (e) {}
-    })();
-  </script>
-  <link rel="stylesheet" href="/static/design.css?v=2">
+  
+  <link rel="stylesheet" href="/static/design.css?v=shell2">
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 42 42" fill="none">
-        <rect width="42" height="42" rx="10" fill="var(--accent)"></rect>
-        <g stroke="var(--accent-ink)" stroke-width="2.8" stroke-linecap="round">
-          <path d="M9 27v-4m6 7V15m6 16V10m6 18V14m6 9v-4"></path>
-        </g>
-      </svg>
-      <span>IR Console</span>
-    </div>
-    <div class="topbar-actions">
-      <span id="hw" class="hw-status">Checking USB…</span>
-      <button type="button" id="themeToggle" class="ghost" aria-label="Toggle color theme">Dark theme</button>
-      <button type="button" id="logoutBtn" class="ghost">Sign out</button>
-    </div>
-  </header>
+<body><!--SITE_HEADER--><!--ENV_BANNER-->
+  <div class="controller-tools owner-only"><span id="hw" class="hw-status">Checking USB…</span></div>
+  
 
   <div class="workspace">
     <nav class="sidenav" aria-label="Controller sections">
-      <button type="button" data-tab="studio">Remote studio</button>
-      <button type="button" data-tab="learn">Learn a remote</button>
       <button type="button" data-tab="remote">Remote control</button>
-      <button type="button" data-tab="google">Google Home</button>
-      <button type="button" data-tab="admin">Admin settings</button>
-      <button type="button" data-tab="about">About &amp; guide</button>
+      <button type="button" data-tab="studio" class="manager-only">Manage remotes</button>
+      <button type="button" data-tab="settings">Settings</button>
     </nav>
 
-    <main class="content">
+    <main class="content" id="main" tabindex="-1">
       <output id="notice" aria-live="polite"></output>
 
-      <!-- Remote Studio -->
-      <section id="studio">
+<section id="remote"><span class="kicker">CONTROL · HANDSET</span><h1>Remote control</h1><div class="control-desk"><div class="device-inspector"><h2>Your handset</h2><label for="handsetChoice">Device</label><select id="handsetChoice"></select><label for="handMode">Arrangement</label><select id="handMode"><option value="auto">Automatic groups</option><option value="saved">My saved layout</option></select><div class="readiness" aria-live="polite"><strong id="readyCount">Checking controls…</strong><progress id="readyMeter" max="1" value="0" aria-label="Usable controls"></progress><small id="readyDetail"></small></div><button id="manageChosen" class="manager-only" type="button">Manage this remote →</button></div><article class="handset" aria-label="Selected remote"><header><div class="signalmark" aria-hidden="true">◉</div><div><small>INFRARED REMOTE</small><h2 id="handsetTitle">Loading…</h2></div></header><p class="telemetry">Power &amp; volume: not reported by IR</p><div id="remoteLibrary" aria-live="polite"></div></article></div></section><section hidden id="studio">
         <div class="section-head">
           <div>
-            <span class="kicker">Remote studio · Layout &amp; guided capture</span>
-            <h1>Build your remote</h1>
+            <span class="kicker">LIBRARY · DEVICES AND BUTTONS</span>
+            <h1>Manage remotes</h1>
             <p class="hint">Arrange controls, review capture health, and teach buttons in sequence. Nothing transmits while designing.</p>
           </div>
           <img class="hero-art" src="/static/remote.svg" alt="" width="92" height="94">
@@ -70,7 +44,27 @@
             </div>
           </div>
 
-          <div id="draftBanner" class="draft-banner" hidden>
+          <details>
+          <summary>Add a device · quick setup</summary>
+          <form id="adddevice">
+            <label for="starterChoice">Start from</label><select id="starterChoice"><option value="">Blank remote</option></select><p id="starterHint" class="preset-note" aria-live="polite">Create a blank remote and add buttons later.</p><label for="newdevname">New device name</label>
+            <input id="newdevname" name="name" required maxlength="60" placeholder="Living Room TV">
+            <label for="newdevroom">Room</label>
+            <input id="newdevroom" name="room" value="Living Room" required>
+            <label for="newdevcat" id="typeLabel">Type</label>
+            <select id="newdevcat" name="category">
+              <option>TV</option>
+              <option>SPEAKER</option>
+              <option>FAN</option>
+              <option>AC_UNIT</option>
+              <option>SETTOP</option>
+            </select>
+            <div class="button-row">
+              <button type="submit" class="primary">Add device</button>
+            </div>
+          </form>
+        </details>
+      <div id="draftBanner" class="draft-banner" hidden>
             <span><strong>Unsaved layout draft</strong> — changes are local until you save.</span>
             <div class="button-row" style="margin:0">
               <button type="button" id="saveLayoutTop" class="primary">Save layout</button>
@@ -94,7 +88,7 @@
             <p class="hint">Only explicit Gemini buttons send data to Google. Suggestions replace the on-screen draft only — no IR waveforms come from AI.</p>
           </details>
 
-          <h2>Layout canvas</h2>
+          <details><summary>Design layout and edit controls</summary><h2>Layout canvas</h2>
           <p class="hint">Drag a tile onto any slot (or tap a tile, then tap its destination) to move or swap. Duplicates copy the signal, not appliance state.</p>
 
           <div class="tools">
@@ -128,7 +122,7 @@
             <summary>Edit names, groups, coordinates and voice exposure</summary>
             <div id="rows"></div>
           </details>
-        </fieldset>
+        </details></fieldset>
 
         <h2>Learn this layout in order</h2>
         <p class="hint">Hold the physical remote facing the USB blaster. Repair skips usable captures; Re-learn all includes them. Press once when a button shows <strong>Press now</strong>. Missed captures keep the previous signal.</p>
@@ -149,18 +143,7 @@
           </div>
           <ul id="queueList" class="queue-list"></ul>
         </div>
-      </section>
-
-      <!-- Single-Button Learn -->
-      <section hidden id="learn">
-        <span class="kicker">Setup · Infrared capture</span>
-        <h1>Learn a remote</h1>
-        <p class="hint">Pick a button, start listening, then press the matching key on your physical remote once. Nothing transmits while learning.</p>
-
-        <label for="device">1. Choose your device</label>
-        <select id="device"></select>
-
-        <label for="button">2. Choose the physical button</label>
+      <details id="singleLearning"><summary>Learn one button / add a custom button</summary><select hidden id="device" aria-label="Management device"></select><label for="button">2. Choose the physical button</label>
         <select id="button"></select>
 
         <div class="button-row">
@@ -179,49 +162,8 @@
           </form>
         </details>
 
-        <details>
-          <summary>Add a device</summary>
-          <form id="adddevice">
-            <label for="newdevname">Device name</label>
-            <input id="newdevname" name="name" required maxlength="60" placeholder="Living Room TV">
-            <label for="newdevroom">Room</label>
-            <input id="newdevroom" name="room" value="Living Room" required>
-            <label for="newdevcat">Type</label>
-            <select id="newdevcat" name="category">
-              <option>TV</option>
-              <option>SPEAKER</option>
-              <option>FAN</option>
-              <option>AC_UNIT</option>
-              <option>SETTOP</option>
-            </select>
-            <div class="button-row">
-              <button type="submit" class="primary">Add device</button>
-            </div>
-          </form>
-        </details>
-      </section>
-
-      <!-- Remote Control & Exports -->
-      <section hidden id="remote">
-        <span class="kicker">Control · Saved signals &amp; exports</span>
-        <h1>Remote control</h1>
-        <p class="hint">Open a remote below to send learned infrared commands or download portable exports. Pressing a button transmits IR; exporting does not.</p>
-
-        <div class="search-bar">
-          <input type="search" id="remoteFilter" placeholder="Filter remotes or button labels…" aria-label="Filter remotes">
-          <button type="button" id="refreshRemotes">Refresh list</button>
-          <a download href="/exports/learned.json">Export all (.json)</a>
-        </div>
-
-        <div id="remoteLibrary"><!--REMOTE_LIBRARY--></div>
-
-        <p class="hint" style="margin-top:16px">Mobile apps (Flipper, LIRC, IRPLUS) include only usable or recovered signals. Full JSON preserves every original capture and layout coordinate.</p>
-      </section>
-
-      <!-- Google Home Setup & Discovery Diagnostics -->
-      <section hidden id="google">
-        <span class="kicker">Integrations · Voice control</span>
-        <h1>Google Home</h1>
+        </details><details><summary>Export learned remotes</summary><a download href="/exports/learned.json">All remotes · JSON backup</a><div id="portableExports"></div></details></section><section hidden id="settings"><span class="kicker">Configuration</span><h1>Settings</h1><p class="hint">Your account and the settings available to your role. Use Remote control for everyday use.</p><details class="owner-only"><summary>Google Home · linking and discovery</summary>
+        
         <p class="hint">Compatible learned remotes appear as native appliances (TV, speaker, or fan) alongside individual button scenes. Say “Hey Google, sync my devices” after saving changes.</p>
 
         <output id="gstatus"></output>
@@ -284,12 +226,8 @@
           </div>
           <p class="hint">Saving new credentials invalidates existing tokens and requires re-linking in Google Home.</p>
         </form>
-      </section>
-
-      <!-- Admin Settings -->
-      <section hidden id="admin">
-        <span class="kicker">Administration · Security</span>
-        <h1>Admin settings</h1>
+      </details><details class="owner-only"><summary>AI setup</summary>
+        
 
         <h2>Optional Gemini layout analysis</h2>
         <output id="aistatus"></output>
@@ -308,7 +246,7 @@
           </div>
         </form>
 
-        <h2>Change app password</h2>
+        </details><details><summary>My password</summary><h2>Change app password</h2>
         <p class="hint">Changes the IR Console login and Google Home linking consent password. Other active sessions will be signed out.</p>
         <form id="pform">
           <label for="pcur">Current app password</label>
@@ -324,26 +262,7 @@
             <button type="submit" class="primary">Change password</button>
           </div>
         </form>
-      </section>
-
-      <!-- About & Guide -->
-      <section hidden id="about">
-        <span class="kicker">Operator handbook</span>
-        <h1>About IR Console</h1>
-
-        <h2>From physical remote to voice</h2>
-        <ol>
-          <li>Add or choose a device in <strong>Remote studio</strong>, enter button labels (or scan a cropped photo with Gemini), arrange the layout, and click <strong>Save layout</strong>.</li>
-          <li>Run <strong>Learn missing or damaged</strong> to capture waveforms safely. Invalid or zero-length captures never overwrite a good saved signal.</li>
-          <li>Test commands in <strong>Remote control</strong> with line of sight. Export Flipper <code>.ir</code>, LIRC <code>.lircd.conf</code>, IRPLUS <code>.irplus</code>, or full JSON backups.</li>
-          <li>Link Google Home via Cloud-to-cloud OAuth and say “Hey Google, sync my devices”. Inspect eligible appliances, missing trait hints, and count-only SYNC status under <strong>Google Home</strong>.</li>
-        </ol>
-
-        <h2>Verified CT108 hardware topology</h2>
-        <p>Browser → HTTPS proxy → CT108 port 18080 → systemd socket proxy (<code>ir-web.socket</code>) → private Unix socket → FastAPI (<code>ircontrol.service</code>). The pinned PyUSB driver controls the single ELKSMART <code>045c:0131</code> blaster (D552 handshake, bulk endpoints <code>02</code> OUT / <code>82</code> IN) with an assumed 38 kHz carrier.</p>
-        <p class="hint">Back up <code>/var/lib/ircontrol/live.db</code> with SQLite's online backup API and store the private sibling settings file securely. Never commit credentials or personal captures.</p>
-      </section>
-    </main>
+      </details><details class="manager-only" id="accessPanel"><summary>People and device access</summary><p>Your group controls only the remotes you own. Membership alone grants no devices. A user can belong to several admins’ groups.</p><output id="accessInfo" aria-live="polite"></output><h2>Create an account</h2><form id="createAccount"><label>Username<input name="username" autocomplete="off" required></label><label>Initial password<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label><label>Role<select id="accountRole" name="role"><option value="user">User · can operate shared remotes</option></select></label><button type="submit">Create account</button></form><h2>Share your remotes</h2><form id="shareAccount"><label>Username<input id="shareUser" list="shareNames" name="username" autocomplete="off" required></label><datalist id="shareNames"></datalist><label><input type="checkbox" id="memberCheck"> Member of my group</label><fieldset id="grantList"><legend>Devices this member may control</legend></fieldset><button type="submit">Save access</button></form><p class="hint">Uncheck membership and save to remove access through your group. Access from other groups is unchanged.</p></details><div id="about"><h2>Help and documentation</h2><p>Quick start, remote workflows, Google Home, architecture, backups and troubleshooting.</p><a href="/about" target="_blank" rel="noopener">Open the field guide in a new tab ↗</a></div></section></main>
   </div>
 
   <!-- Accessible in-page dialog (replaces blocking prompt/confirm) -->
@@ -362,7 +281,7 @@
     </form>
   </dialog>
 
-  <script src="/static/console.js?v=2"></script>
-  <script src="/static/studio.js?v=2"></script>
+  <script src="/static/console.js?v=rb1"></script>
+  <script src="/static/studio.js?v=rb1"></script><script src="/static/access.js?v=rb1"></script>
 </body>
 </html>

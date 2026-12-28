@@ -4,43 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>IR Console · Sign in</title>
-  <script>
-    (function(){
-      try {
-        var saved = localStorage.getItem('ir_console_theme');
-        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      } catch (e) {}
-    })();
-  </script>
+  
   <style>
-    :root {
-      color-scheme: light;
-      --bg: #f4f7f6;
-      --surface: #ffffff;
-      --ink: #112a33;
-      --muted: #51666e;
-      --line: #d6e0de;
-      --accent: #0f6b5a;
-      --accent-hover: #0c584a;
-      --accent-ink: #ffffff;
-      --danger: #b42318;
-      --radius-lg: 14px;
-      --radius-md: 9px;
-      --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    }
-    :root[data-theme="dark"] {
-      color-scheme: dark;
-      --bg: #0b161b;
-      --surface: #112128;
-      --ink: #ebf2f0;
-      --muted: #9eb1b5;
-      --line: #233b44;
-      --accent: #34b89b;
-      --accent-hover: #4cc8ad;
-      --accent-ink: #07201b;
-      --danger: #f97066;
-    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -91,7 +56,7 @@
       margin: 0 0 18px;
       font-size: 0.88rem;
       line-height: 1.5;
-      color: var(--muted);
+      color: var(--ink-soft);
     }
     label {
       display: block;
@@ -138,23 +103,14 @@
     }
   </style>
 </head>
-<body>
-  <main class="auth-shell">
+<body><!--SITE_HEADER--><!--ENV_BANNER-->
+  <main class="auth-shell" id="main" tabindex="-1">
     <section class="auth-card" aria-labelledby="signin-title">
-      <div class="brand">
-        <svg aria-hidden="true" width="32" height="32" viewBox="0 0 42 42" fill="none">
-          <rect width="42" height="42" rx="10" fill="var(--accent)"></rect>
-          <g stroke="var(--accent-ink)" stroke-width="2.8" stroke-linecap="round">
-            <path d="M9 27v-4m6 7V15m6 16V10m6 18V14m6 9v-4"></path>
-          </g>
-        </svg>
-        <span>IR Console</span>
-      </div>
-      <span class="kicker">Controller administration</span>
+      <span class="kicker">Controller access</span>
       <h1 id="signin-title">Sign in</h1>
-      <p class="hint">Enter the app admin password. Your reverse-proxy login is separate.</p>
+      <p class="hint">Use your IR Console username and password. The proxy login is separate.</p>
       <form id="login-form">
-        <label for="pw">App password</label>
+        <label for="username">Username</label><input id="username" name="username" autocomplete="username" autocapitalize="none" maxlength="64" required><label for="pw">Password</label>
         <input id="pw" type="password" required autocomplete="current-password">
         <button class="primary" type="submit" id="submit-btn">Sign in</button>
       </form>
@@ -174,7 +130,7 @@
         const res = await fetch('/console/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-IR-UI': '1' },
-          body: JSON.stringify({ password: pw.value }),
+          body: JSON.stringify({username:document.getElementById('username').value.trim(),password:pw.value}),
         });
         if (res.ok) {
           location.reload();
@@ -182,7 +138,7 @@
         }
         msg.textContent = res.status === 429
           ? 'Too many attempts. Wait a minute and try again.'
-          : 'Sign-in failed. Check your password and try again.';
+          : 'Sign-in failed. Check your username and password and try again.';
       } catch {
         msg.textContent = 'Controller unreachable. Verify the service is running.';
       } finally {

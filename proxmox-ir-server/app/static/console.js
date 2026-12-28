@@ -4,25 +4,16 @@ const $ = (id) => document.getElementById(id);
 let devices = [];
 let busy = false;
 
-// Theme toggle (persisted in localStorage, respects system preference initially)
-function syncThemeButton() {
-  const dark = document.documentElement.dataset.theme === 'dark';
-  const btn = $('themeToggle');
-  if (btn) btn.textContent = dark ? 'Light theme' : 'Dark theme';
-}
-if ($('themeToggle')) {
-  syncThemeButton();
-  $('themeToggle').onclick = () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem('ir_console_theme', next); } catch {}
-    syncThemeButton();
-  };
-}
-
 // Accessible in-page modal dialogs (replaces browser alert/confirm/prompt)
 function openDialog({ title, message, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, inputLabel = '', defaultValue = '', requireMatch = '' }) {
   const dlg = $('appDialog');
+  if (typeof dlg?.showModal !== 'function') {
+    const text = title + '\n\n' + message;
+    if (!inputLabel) return Promise.resolve(window.confirm(text));
+    const answer = window.prompt(text + '\n' + inputLabel, defaultValue);
+    if (answer == null || (requireMatch && answer !== requireMatch)) return Promise.resolve(null);
+    return Promise.resolve(answer.trim());
+  }
   const inputWrap = $('dlgInputWrap');
   const input = $('dlgInput');
   const okBtn = $('dlgOk');
@@ -100,7 +91,7 @@ async function api(path, data) {
     const msg = typeof body.detail === 'string'
       ? body.detail
       : Array.isArray(body.detail)
-        ? body.detail.map((z) => `${z.loc?.at(-1)}: ${z.msg}`).join('; ')
+        ? body.detail.map((z) => `${(z.loc||[]).slice(-1)[0]}: ${z.msg}`).join('; ')
         : `Request failed (${res.status}).`;
     throw Error(msg);
   }
@@ -108,6 +99,7 @@ async function api(path, data) {
 }
 
 function show(name) {
+  if(name==='studio' && !['owner','admin'].includes(document.documentElement.dataset.role))name='remote';
   for (const s of document.querySelectorAll('main > section')) {
     s.hidden = s.id !== name;
   }
@@ -120,15 +112,6 @@ function show(name) {
 document.querySelectorAll('[data-tab]').forEach((b) => {
   b.onclick = () => show(b.dataset.tab);
 });
-
-if ($('logoutBtn')) {
-  $('logoutBtn').onclick = async () => {
-    try {
-      await api('/console/logout', {});
-    } catch {}
-    location.reload();
-  };
-}
 
 function captureLabel(btn) {
   if (btn.capture_state === 'invalid') return 'Needs re-learn';
@@ -152,7 +135,7 @@ function buttons(key) {
 
 $('device').onchange = () => buttons();
 
-async function reload(dev = $('device').value, key = $('button').value) {
+async function reload(dev = $('sdev')?.value || $('device').value, key = $('button').value) {
   devices = (await api('/api/v1/devices')).devices;
   $('device').replaceChildren(...devices.map((d) => new Option(d.name, d.id)));
   if (devices.some((d) => d.id === dev)) $('device').value = dev;
@@ -179,7 +162,8 @@ $('capture').onclick = async () => {
     );
     if (!ok) return;
   }
-  busy = true;
+  if ($('edit').disabled) return;
+  busy = true; $('edit').disabled=true;
   $('capture').disabled = $('device').disabled = $('button').disabled = true;
   let left = 8;
   const tick = () => {
@@ -203,7 +187,7 @@ $('capture').onclick = async () => {
     $('result').textContent = `Not saved: ${e.message}. Aim directly at the receiver and try again.`;
   } finally {
     clearInterval(timer);
-    busy = false;
+    busy = false; $('edit').disabled=false;
     $('device').disabled = $('button').disabled = false;
     buttons(key);
   }
@@ -225,11 +209,20 @@ function form(id, fn) {
   };
 }
 
+let profiles=[],starterRequest=0;
+async function loadStarters(){const seq=++starterRequest,sel=$('starterChoice');try{const result=await api('/studio/starters');if(seq!==starterRequest)return;const old=sel.value;profiles=result.profiles;sel.replaceChildren(new Option('Blank remote',''));for(const [prefix,title] of [['preset:','Starter layouts'],['copy:','Copy learned remote']]){const g=document.createElement('optgroup');g.label=title;for(const p of profiles.filter(x=>x.id.startsWith(prefix)))g.append(new Option(p.label,p.id));sel.append(g)}if(profiles.some(p=>p.id===old))sel.value=old;starterSummary()}catch{if(!profiles.length)$('starterHint').textContent='Starter catalog unavailable. Blank setup still works.'}}
+function starterSummary(){const p=profiles.find(x=>x.id===$('starterChoice').value);$('newdevcat').disabled=!!p;$('newdevcat').hidden=$('typeLabel').hidden=!!p;$('starterHint').textContent=!p?'Create a blank remote and add buttons later.':p.id.startsWith('copy:')?`${p.ready} usable signals will be copied. Use this only for the same model. Your source remote stays untouched. Voice starts off.`:`${p.total} labeled buttons and a starter layout. Learn the physical remote once; this template does not contain manufacturer codes. Voice starts off.`}
+$('starterChoice').onchange=starterSummary;$('adddevice').closest('details').addEventListener('toggle',e=>{if(e.currentTarget.open)loadStarters()});
 form('adddevice', async (v, f) => {
-  const { device } = await api('/api/v1/devices', v);
-  await reload(device.id);
-  f.reset();
-  $('notice').textContent = `Added "${device.name}". Add its first button below or open Remote studio.`;
+  const source=$('starterChoice').value;
+  const result=await window.studioCreateRemote(async()=>{
+    if(source){const r=await api('/studio/starters',{name:v.name,room:v.room,source});return {id:r.id,msg:`${v.name} created: ${r.ready}/${r.total} controls ready.`}}
+    const {device}=await api('/api/v1/devices',v);return {id:device.id,msg:`${device.name} created.`};
+  });
+  if(!result)return;
+  f.reset();starterSummary();f.closest('details').open=false;
+  $('notice').textContent=result.msg+(result.opened?' This remote is selected.':' Saved, but could not open it. ');
+  if(!result.opened){const retry=document.createElement('button');retry.type='button';retry.textContent='Open created remote';retry.onclick=async()=>{if(await window.studioRetryOpen(result.id))$('notice').textContent='Created remote is now open.'};$('notice').append(retry)}
 });
 
 form('addbutton', async (v, f) => {
@@ -313,7 +306,7 @@ function updateHardware() {
   return api('/readyz')
     .then((h) => {
       $('hw').textContent = h.ir_hardware.connected
-        ? `USB ready · ${h.ir_hardware.driver_mode}`
+        ? (h.ir_hardware.transport==='mock'?'Simulated IR':`USB ready · ${h.ir_hardware.driver_mode}`)
         : 'USB offline';
     })
     .catch(() => {
@@ -321,10 +314,10 @@ function updateHardware() {
     });
 }
 
-Promise.all([reload(), gstatus(), updateHardware()]).catch((e) => {
+window.irIdentity.then(me=>Promise.all([reload(), me.role==='owner'?gstatus():null,me.role==='owner'?updateHardware():null])).catch((e) => {
   $('notice').textContent = e.message;
 });
 
 setInterval(() => {
-  if (!document.hidden) updateHardware();
+  if (!document.hidden && document.documentElement.dataset.role==='owner') updateHardware();
 }, 10000);

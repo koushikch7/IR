@@ -1,0 +1,104 @@
+/* Shared last-layer overrides. Keep scrolling local to spatial layouts and tables. */
+.site-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: .25rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.site-tabs a, .book .site-tabs a, .book-head .site-tabs a {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding: .45rem .75rem;
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  color: var(--ink, currentColor);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.site-tabs a:hover { text-decoration: underline; }
+.site-tabs a[aria-current="page"], .site-tabs a[aria-current="true"] {
+  background: var(--accent-wash, var(--bg));
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: 700;
+}
+.site-tabs a:focus, .handkeys button:focus, .book .skip-link:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.handkeys button:focus { outline-color: white; }
+.book-head, .topbar, .topbar-actions, .queue-item, .dialog-actions { flex-wrap: wrap; }
+.brand { min-width: 0; max-width: 100%; white-space: normal; }
+.workspace, .auth-shell { grid-auto-columns: minmax(0, 1fr); }
+.content { grid-template-columns: minmax(0, 1fr); }
+.content, .book, .auth-card, dialog.app-dialog {
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+.content section, .content label, .content input, .content select, .line > *,
+.device-picker, .device-inspector, .handset, .handset header > div,
+.section-head > div, .table-wrap, .endpoint-row > *, .dialog-actions > * { min-width: 0; }
+.tools label { min-width: 0; max-width: 100%; }
+.content button, .handkeys button, .app-dialog button {
+  max-width: 100%; white-space: normal; overflow-wrap: break-word; overflow-wrap: anywhere;
+}
+#grid, .handkeys, .table-wrap { max-width: 100%; overflow-x: auto; }
+/* Saved keys use explicit row/column coordinates from studio.js. Implicit tracks
+   preserve those coordinates while keeping even a sparse wide layout usable. */
+.handkeys[style*="grid-template-columns"] {
+  grid-template-columns: none !important;
+  grid-auto-columns: minmax(48px, 1fr);
+  padding: 4px;
+}
+.handkeys:not([style]) { padding: 4px; }
+.discovery-table { min-width: 30rem; }
+.book { width: 92%; max-width: 850px; }
+.book .chapters a, .topbar-actions > a { display: inline-flex; align-items: center; min-height: 44px; }
+.handbook .skip-link:focus { z-index: 30; }
+dialog.app-dialog {
+  box-sizing: border-box; width: 440px; max-width: calc(100% - 1.5rem);
+  max-height: calc(100vh - 1.5rem); max-height: calc(100dvh - 1.5rem); overflow-y: auto;
+}
+dialog:not([open]), .app-dialog [hidden] { display: none; }
+@media (max-width: 1100px) {
+  .line { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 860px), (max-height: 540px) {
+  .topbar, .sidenav { position: static; }
+}
+@media (max-width: 860px) {
+  .sidenav { flex-wrap: wrap; overflow: visible; }
+  .topbar-actions { max-width: 100%; }
+  .hw-status { display: inline; white-space: normal; overflow-wrap: anywhere; }
+  .control-desk { grid-template-columns: minmax(0, 1fr); }
+  .content input:not([type="checkbox"]), .content select, .content textarea,
+  .app-dialog input, .auth-card input { font-size: 16px; }
+  .topbar button.ghost, .content button, .line input:not([type="checkbox"]),
+  .line select, .app-dialog button, .content summary { min-height: 44px; }
+  .content summary { padding-block: .45rem; }
+}
+@media (max-width: 560px) {
+  .topbar, .book-head { align-items: flex-start; }
+  .line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .section-head { gap: .5rem; }
+  .hero-art { width: 44px; }
+  .handset { padding: 14px; }
+  .handset header { gap: .5rem; }
+  .device-picker, .tools label { flex: 1 1 100%; }
+  .queue-item .q-status { white-space: normal; }
+  .book td, .book th { padding: .4rem; }
+  .auth-card, dialog.app-dialog { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .handkeys button:active { transform: none; }
+}
+@media (forced-colors: active) {
+  .handkeys button { border: 1px solid ButtonText; }
+  .site-tabs a[aria-current], .sidenav button[aria-current="true"] { text-decoration: underline; }
+  .handkeys button:focus { outline-color: Highlight; }
+}

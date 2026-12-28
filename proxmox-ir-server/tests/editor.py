@@ -3,6 +3,12 @@ import os,sys,tempfile,secrets
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
+from html.parser import HTMLParser
+class SecretField(HTMLParser):
+    limits=None
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs)
+        if tag=='input' and a.get('id')=='gsecret':self.limits=(a.get('minlength'),a.get('maxlength'))
 with tempfile.TemporaryDirectory() as t:
     pw=secrets.token_urlsafe(20);os.environ.update(DB_PATH=t+'/test.db',ADMIN_PASSWORD=pw,IR_ADAPTER='mock');from app.main import app,db
     with TestClient(app,base_url='https://testserver') as c:
@@ -14,4 +20,4 @@ with tempfile.TemporaryDirectory() as t:
         for dev in db.list_devices(): c.delete(p+'/'+dev['id'],headers=h).raise_for_status()
         from app.core.db import Database
         assert not Database(db.db_path).list_devices()
-        opts=dict(project='ir-test-project',client='ir-client',password=pw);assert post('/console/google',dict(opts,secret='a'*7)).status_code==400;assert post('/console/google',dict(opts,secret='a'*8)).status_code==200;assert 'minlength=8 maxlength=256' in c.get('/').text;print('PASS: rename keeps IDs and pulses, swap persisted, unplace vs delete, CSRF, empty catalog stays empty, 7/8 Google secret boundary.')
+        opts=dict(project='ir-test-project',client='ir-client',password=pw);assert post('/console/google',dict(opts,secret='a'*7)).status_code==400;assert post('/console/google',dict(opts,secret='a'*8)).status_code==200;field=SecretField();field.feed(c.get('/').text);assert field.limits==('8','256');print('PASS: rename keeps IDs and pulses, swap persisted, unplace vs delete, CSRF, empty catalog stays empty, 7/8 Google secret boundary.')

@@ -265,7 +265,7 @@
     if (!id) return;
     const r = await api('/studio/layout/' + encodeURIComponent(id));
     if (deviceId() !== id) return;
-    loadedId = id;
+    loadedId = id; $('device').value=id; buttons();
     draft = r.buttons;
     dirty = false;
     clearHistory();
@@ -330,8 +330,20 @@
     if (!r.ok) throw Error(`Delete failed (${r.status}).`);
   }
 
+  window.allowCreateRemote=async()=>!running&&!loading&&(!dirty||await window.uiConfirm('Discard unsaved layout?', 'Creating a new remote will switch away from this layout draft.', 'Discard and create',true));
+  window.studioCreateRemote=async create=>{
+    if(busy||running||loading)return null;
+    let result=null,failed=null;
+    await act(async()=>{
+      if(dirty&&!(await window.uiConfirm('Discard unsaved layout?', 'Create and switch to a new remote without saving this draft?', 'Discard and create',true)))return;
+      try{result=await create()}catch(e){failed=e;return}
+      try{await reloadStudio(result.id);result.opened=loadedId===result.id}catch{result.opened=false}
+    });
+    if(failed)throw failed;return result;
+  };
+  window.studioRetryOpen=async id=>{if(busy||running||loading)return false;let ok=false;await act(async()=>{if(dirty&&!(await window.uiConfirm('Discard unsaved layout?', 'Switch to the already-created remote?', 'Discard and open',true)))return;await reloadStudio(id);ok=loadedId===id});return ok};
   $('newDevice').onclick = () => {
-    show('learn');
+    show('studio');
     const f = $('adddevice');
     f.closest('details').open = true;
     f.elements.name.focus();
@@ -512,13 +524,21 @@
     if (!f || !['image/jpeg', 'image/png', 'image/webp'].includes(f.type) || f.size > 12000000) {
       throw Error('Choose a JPEG, PNG, or WebP image under 12 MB.');
     }
-    const bm = await createImageBitmap(f);
+    // Some mobile browsers can decode a selected photo in <img> but not ImageBitmap.
+    let bm, objectUrl;
     const c = document.createElement('canvas');
-    const s = Math.min(1, 1280 / Math.max(bm.width, bm.height));
-    c.width = Math.max(1, Math.round(bm.width * s));
-    c.height = Math.max(1, Math.round(bm.height * s));
-    c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
-    bm.close();
+    try {
+      if (typeof createImageBitmap === 'function') {
+        try { bm = await createImageBitmap(f); } catch { /* fall back to the native image decoder */ }
+      }
+      if (!bm) {
+        objectUrl=URL.createObjectURL(f);
+        bm=await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(Error('Cannot read this photo. Try a JPEG or enter its labels.'));im.src=objectUrl});
+      }
+      const w=bm.naturalWidth||bm.width,h=bm.naturalHeight||bm.height;
+      const scale=Math.min(1,1280/Math.max(w,h));c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
+      c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+    } finally { if (bm && typeof bm.close==='function') bm.close();if(objectUrl) URL.revokeObjectURL(objectUrl); }
     const image = c.toDataURL('image/jpeg', 0.82).split(',')[1];
     if (image.length > 1500000) throw Error('Crop the photo closer and try again.');
     msg('Analyzing remote photo with Gemini…');
@@ -591,7 +611,7 @@
   };
 
   async function startBatch(all) {
-    if (running || dirty || loading || loadedId !== deviceId()) return;
+    if (busy || running || dirty || loading || loadedId !== deviceId()) return;
     const did = loadedId;
     running = true;
     halt = false;
@@ -682,57 +702,6 @@
   $('batch').onclick = () => startBatch(false);
   $('allQ').onclick = () => startBatch(true);
 
-  function batchShortcuts() {
-    for (const card of $('remoteLibrary').querySelectorAll('details[data-library-id]')) {
-      if (card.querySelector('[data-batch-mode]')) continue;
-      const bar = document.createElement('div');
-      bar.className = 'batch-bar';
-      for (const [mode, title] of [['repair', 'Learn missing or damaged'], ['all', 'Re-learn all']]) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.textContent = title;
-        btn.dataset.batchMode = mode;
-        btn.onclick = async () => {
-          if (running || loading) return;
-          if (dirty) {
-            const ok = await window.uiConfirm(
-              'Discard unsaved draft?',
-              'Starting batch learning requires saving or discarding your current layout draft.',
-              'Discard and learn',
-              true,
-            );
-            if (!ok) return;
-          }
-          show('studio');
-          await act(async () => {
-            await reload();
-            optDevices();
-            $('sdev').value = card.dataset.libraryId;
-            lastDeviceId = deviceId();
-            await load();
-          });
-          if (!loadedId || loadedId !== card.dataset.libraryId) return;
-          $('smsg').scrollIntoView({ block: 'center' });
-          await startBatch(mode === 'all');
-        };
-        bar.append(btn);
-      }
-      card.querySelector('summary').after(bar);
-    }
-  }
-  batchShortcuts();
-
-  // Remote Library instant filter
-  if ($('remoteFilter')) {
-    $('remoteFilter').oninput = () => {
-      const q = $('remoteFilter').value.trim().toLowerCase();
-      for (const card of $('remoteLibrary').querySelectorAll('.remote-card')) {
-        const hay = (card.dataset.search || card.textContent || '').toLowerCase();
-        card.hidden = Boolean(q && !hay.includes(q));
-      }
-    };
-  }
-
   async function ai() {
     const a = await api('/studio/ai');
     $('aistatus').textContent = a.configured
@@ -758,54 +727,35 @@
     }
   });
 
-  async function refreshRemotes() {
-    const seq = ++libraryRequest;
-    const box = $('remoteLibrary');
-    try {
-      const r = await fetch('/remote-library', { cache: 'no-store' });
-      if (!r.ok) throw Error(`Refresh failed (${r.status}).`);
-      const htmlText = await r.text();
-      if (seq !== libraryRequest) return;
-      const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.dataset.libraryId));
-      box.innerHTML = htmlText;
-      batchShortcuts();
-      box.querySelectorAll('details').forEach((d) => {
-        d.open = open.has(d.dataset.libraryId);
-      });
-      if ($('remoteFilter')?.value) $('remoteFilter').oninput();
-    } catch (e) {
-      $('notice').textContent = `${e.message} Showing the last loaded list.`;
+  let handsetData=[];
+  const styleKey=b=>{
+    let l=b.label.toLowerCase().trim(),g=b.group_name.toLowerCase();
+    if(/power|standby/.test(l)||g==='power')return ['Power',0,'⏻'];
+    if(/^(arrow )?(up|left|ok|enter|right|down)$/.test(l)){let n=l.replace('arrow ','');return ['Navigation',['up','left','ok','enter','right','down'].indexOf(n),({up:'▲',down:'▼',left:'◀',right:'▶',ok:'●',enter:'●'})[n]]}
+    if(/volume|^vol|mute/.test(l))return ['Volume',/mute/.test(l)?1:/-|down/.test(l)?2:0,/mute/.test(l)?'◌':/-|down/.test(l)?'−':'＋'];
+    if(/speed|boost/.test(l))return ['Fan speed',Number((l.match(/\d+/)||[99])[0]),'✣'];
+    if(/input|source|home|menu|back/.test(l))return ['Source & menu',0,''];
+    if(/bass|treble|surr|^sw|^cen|^tr|music|news|movie|sports/.test(l))return ['Sound',0,''];
+    if(/^\d+$/.test(l))return ['Number pad',Number(l),''];
+    return ['Other controls',0,''];
+  };
+  const mode=$('handMode');mode.onchange=()=>displayHandset().catch(e=>$('notice').textContent=e.message);
+  $('manageChosen').onclick=async()=>{if(busy||running||loading)return;if(dirty&&!(await window.uiConfirm('Discard unsaved layout?','Open selected remote without saving this draft?','Discard and switch',true)))return;const id=$('handsetChoice').value;show('studio');await act(()=>reloadStudio(id))};
+  async function displayHandset(){const did=$('handsetChoice').value,dev=handsetData.find(d=>d.id===did),box=$('remoteLibrary');box.replaceChildren();const usable=(dev?.buttons||[]).filter(b=>b.replayable).length;const invalid=(dev?.buttons||[]).filter(b=>b.learned&&!b.replayable).length;const total=dev?.buttons.length||0;$('readyCount').textContent=dev?`${usable} ready to use`:'No remotes yet';$('readyMeter').max=Math.max(total,1);$('readyMeter').value=usable;$('readyDetail').textContent=dev?`${total-usable-invalid} not learned · ${invalid} need repair`:'No devices available for this account.';$('manageChosen').disabled=!dev;$('handsetTitle').textContent=dev?.name||'No remotes available';$('remote').dataset.kind=dev?.category||'OTHER';if(!dev){box.textContent=document.documentElement.dataset.role==='user'?'No remotes shared yet. Ask an administrator to assign a device to your username.':'No remote selected.';return}
+    const keys=dev.buttons.filter(b=>b.learned);if(!keys.length){box.textContent='No learned buttons yet. An administrator must teach this remote before it can be used.';return}
+    let placed=new Set();if(mode.value==='saved'){
+      const r=await api('/studio/layout/'+encodeURIComponent(did));if(did!==$('handsetChoice').value||mode.value!=='saved')return;
+      let row=document.createElement('div');row.className='handkeys';row.style.gridTemplateColumns=`repeat(${Math.max(1,...r.buttons.map(b=>b.col))},minmax(0,1fr))`;box.append(row);
+      for(let b of r.buttons){let el=document.createElement('button');placed.add(b.key);el.style.gridArea=`${b.row}/${b.col}`;el.textContent=b.label;el.disabled=!b.replayable;el.onclick=async()=>{el.disabled=true;try{let result=await api(route(did,b.key,'send'),{});$('notice').textContent=(result.simulated?'Simulated: ':'Sent: ')+b.label}catch(e){$('notice').textContent=e.message}finally{el.disabled=!b.replayable}};row.append(el)}
+    }
+    for(const group of ['Power','Source & menu','Navigation','Volume','Fan speed','Number pad','Sound','Other controls']){let list=keys.filter(b=>!placed.has(b.key_slug)&&styleKey(b)[0]===group).sort((a,b)=>styleKey(a)[1]-styleKey(b)[1]||a.label.localeCompare(b.label));if(!list.length)continue;
+      let legend=document.createElement('h3');legend.textContent=group;box.append(legend);let row=document.createElement('div');row.className='handkeys'+(group==='Navigation'?' dpad':'');box.append(row);
+      let occupied=new Set();for(const b of list){let el=document.createElement('button');el.type='button';el.disabled=!b.replayable;el.title=b.replayable?b.label:'Re-learn in Manage remotes';let icon=styleKey(b)[2];el.textContent=(icon?icon+' ':'')+b.label;if(group==='Navigation'){let slot=({'▲':'1/2','◀':'2/1','●':'2/2','▶':'2/3','▼':'3/2'})[icon];if(!occupied.has(slot)){el.style.gridArea=slot;occupied.add(slot)}}el.onclick=async()=>{el.disabled=true;try{let r=await api(route(did,b.key_slug,'send'),{});$('notice').textContent=(r.simulated?'Simulated: ':'Sent: ')+dev.name+' · '+b.label}catch(e){$('notice').textContent=e.message}finally{el.disabled=!b.replayable}};row.append(el)}
     }
   }
-
-  $('remoteLibrary').addEventListener('click', async (e) => {
-    const fix = e.target.closest('button[data-repair-key]');
-    if (fix) {
-      try {
-        show('learn');
-        await reload(fix.dataset.repairDevice, fix.dataset.repairKey);
-        $('result').textContent = 'Click Start listening, then press this button once on your original remote.';
-      } catch (err) {
-        $('notice').textContent = err.message;
-      }
-      return;
-    }
-    const b = e.target.closest('button[data-send-key]');
-    if (!b || b.disabled) return;
-    b.disabled = true;
-    try {
-      await api(route(b.dataset.sendDevice, b.dataset.sendKey, 'send'), {});
-      $('notice').textContent = `Sent ${b.textContent}`;
-    } catch (err) {
-      $('notice').textContent = err.message;
-    } finally {
-      b.disabled = false;
-    }
-  });
-
-  $('refreshRemotes').onclick = refreshRemotes;
-  document.querySelector('[data-tab=remote]').addEventListener('click', refreshRemotes);
-
+  $('handsetChoice').onchange=()=>{try{localStorage.setItem('ir-preview-device',$('handsetChoice').value)}catch{}displayHandset().catch(e=>$('notice').textContent=e.message)};
+  async function refreshRemotes(){let seq=++libraryRequest;try{let ds=(await api('/api/v1/devices')).devices;if(seq!==libraryRequest)return;handsetData=ds;let pick=$('handsetChoice').value;try{pick=pick||localStorage.getItem('ir-preview-device')}catch{}$('handsetChoice').replaceChildren(...ds.map(d=>new Option(d.name,d.id)));if(ds.some(d=>d.id===pick))$('handsetChoice').value=pick;await displayHandset();let exports=$('portableExports');exports.replaceChildren();for(let d of ds.filter(d=>d.buttons.some(b=>b.replayable))){let p=document.createElement('p');p.append(d.name+' · ');for(let ext of ['ir','lircd.conf','irplus']){let a=document.createElement('a');a.download='';a.href='/exports/file/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.id.replace(/[^A-Za-z0-9_-]/g,'_'))+'.'+ext;a.textContent='.'+ext;p.append(a,' ')}exports.append(p)}}catch(e){$('notice').textContent=e.message}}
+  document.querySelector('[data-tab=remote]').addEventListener('click',refreshRemotes);
   // Google Home Native Appliances, Scenes & Count-Only SYNC Diagnostics
   async function loadGoogleDiscovery() {
     const tbody = $('applianceTable');
@@ -877,14 +827,9 @@
     }
   }
 
-  document.querySelector('[data-tab=google]').addEventListener('click', loadGoogleDiscovery);
+  document.querySelector('[data-tab=settings]').addEventListener('click',()=>{if(document.documentElement.dataset.role==='owner')loadGoogleDiscovery()});
 
-  show('studio');
-  act(async () => {
-    await reload();
-    optDevices();
-    lastDeviceId = deviceId();
-    await load();
-    await ai();
-  });
+  show('remote');
+  refreshRemotes();
+  window.irIdentity.then(me=>{if(['owner','admin'].includes(me.role))act(async()=>{await reload();optDevices();lastDeviceId=deviceId();await load();if(me.role==='owner')await ai()})});
 })();

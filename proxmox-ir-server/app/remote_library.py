@@ -6,20 +6,21 @@ from pathlib import Path
 from contextlib import closing
 from html import escape
 from urllib.parse import quote
-from fastapi import HTTPException
+from fastapi import HTTPException,Request
 from fastapi.responses import HTMLResponse,JSONResponse,Response
 
-def library(path):
+def library(path,ids=None):
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True)) as c:
-        c.row_factory=sqlite3.Row;c.execute('BEGIN');devices=[dict(x) for x in c.execute('SELECT id,name,room,category,brand,model FROM devices ORDER BY name COLLATE NOCASE')];lookup={d['id']:d for d in devices}
+        c.row_factory=sqlite3.Row;c.execute('BEGIN');devices=[dict(x) for x in c.execute('SELECT id,name,room,category,brand,model FROM devices ORDER BY name COLLATE NOCASE') if ids is None or x['id'] in ids];lookup={d['id']:d for d in devices}
         for d in devices:d['buttons']=[]
         for r in c.execute('''SELECT b.device_id,b.key_slug,b.label,b.group_name,b.action_hint,b.frequency_hz,b.raw_pulses_json,b.expose_as_google_action,p.r,p.c FROM buttons b LEFT JOIN remote_positions p ON p.button_id=b.id WHERE b.learned=1 ORDER BY p.r IS NULL,p.r,p.c,b.label'''):
+            if r['device_id'] not in lookup:continue
             d=lookup[r['device_id']];d['buttons'].append(dict(key=r['key_slug'],label=r['label'],group=r['group_name'],action_hint=r['action_hint'],frequency_hz=r['frequency_hz'],raw_pulses_us=json.loads(r['raw_pulses_json']),voice=bool(r['expose_as_google_action']),row=r['r'],col=r['c']))
     return {'format':'ir-console.learned-remotes','version':1,'devices':devices}
 
-def render(path):
+def render(path,ids=None):
     chunks=[]
-    for d in library(path)['devices']:
+    for d in library(path,ids)['devices']:
         did=escape(d['id'],quote=True);name=escape(d['name']);room=escape(d.get('room') or 'Room');buttons=d['buttons'];placed=[];other=[]
         for b in buttons:
             style=f' style="grid-row:{int(b["row"])};grid-column:{int(b["col"])}"' if b['row'] and b['col'] else ''
@@ -39,14 +40,14 @@ def render(path):
 
 def install(app,path):
     @app.get('/remote-library',response_class=HTMLResponse)
-    def panel():return render(path)
+    def panel(request:Request):return render(path,request.state.device_ids)
     @app.get('/exports/learned.json')
-    def download():return JSONResponse(library(path),headers={'Content-Disposition':'attachment; filename="learned-remotes.json"'})
+    def download(request:Request):return JSONResponse(library(path,request.state.device_ids),headers={'Content-Disposition':'attachment; filename="learned-remotes.json"'})
     @app.get('/exports/flipper/{did}')
     def old_flipper(did:str):return export(did,re.sub(r'[^A-Za-z0-9_-]','_',did)+'.ir')
     @app.get('/exports/file/{did}/{filename}')
     def export(did:str,filename:str):
-        d=next((d for d in library(path)['devices'] if d['id']==did),None)
+        d=next((d for d in library(path,{did})['devices'] if d['id']==did),None)
         slug=re.sub(r'[^A-Za-z0-9_-]','_',did)
         if not d or filename not in [slug+x for x in ('.ir','.lircd.conf','.irplus')]:raise HTTPException(404,'Unknown download')
         keys=[(b,usable(b['raw_pulses_us'])) for b in d['buttons'] if usable(b['raw_pulses_us'])]
