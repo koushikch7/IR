@@ -88,7 +88,7 @@ install_public_site(app,identity)
 # Keys are registered route templates, never URL prefixes. Unknown method/route
 # combinations (including unmatched slash variants) never reach the router.
 VIEW = {
-    ('GET','/'), ('GET','/about'), ('GET','/api/v1/devices'),
+    ('GET','/controller'), ('GET','/about'), ('GET','/api/v1/devices'),
     ('GET','/studio/layout/{did}'), ('POST','/api/v1/devices/{device_id}/buttons/{key_slug}/send'),
     ('POST','/console/password'), ('POST','/console/logout'),
 }
@@ -140,7 +140,7 @@ async def private_ui(request, call_next):
     who = request.state.identity = identity(request)
     auth_route = key in {('GET','/console/me'), ('POST','/console/login')}
     if not who and not auth_route:
-        if key in {('GET','/'), ('GET','/about')}:
+        if key in {('GET','/controller'), ('GET','/about')}:
             return HTMLResponse(controller_html((STATIC_DIR/'login.html').read_text(),login=True),headers={'Cache-Control':'no-store'})
         return JSONResponse({'detail':'Sign in required'},status_code=401)
     origin=request.headers.get('origin')
@@ -190,7 +190,7 @@ install_library(app,DB_PATH)
 from app.presets import install as install_presets
 install_presets(app,db)
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/controller", response_class=HTMLResponse)
 async def serve_pwa(request:Request):
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():

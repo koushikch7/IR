@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
  pw=secrets.token_hex(24);os.environ.update(DB_PATH=tmp+'/ir.db',ADMIN_PASSWORD=pw,IR_ADAPTER='mock',GOOGLE_PROJECT_ID='test-project',OAUTH_CLIENT_ID='testclient',OAUTH_CLIENT_SECRET=secrets.token_hex(20))
  from app.main import app,db,oauth
  with TestClient(app,base_url='https://testserver') as c:
-  h={'X-IR-UI':'1'}; c.post('/console/login',headers=h,json={'password':pw}).raise_for_status();t=Tags();t.feed(c.get('/').text);assert len(t.ids)==len(set(t.ids));assert set('studio batch grid rows remoteLibrary scenePreview about aiform scan organize'.split())<=set(t.ids)
+  h={'X-IR-UI':'1'}; c.post('/console/login',headers=h,json={'password':pw}).raise_for_status();t=Tags();t.feed(c.get('/controller').text);assert len(t.ids)==len(set(t.ids));assert set('studio batch grid rows remoteLibrary scenePreview about aiform scan organize'.split())<=set(t.ids)
   def post(path,**v):return c.post(path,headers=h,json=v)
   assert post('/studio/suggest',labels=['Mute']).status_code==409
   key=secrets.token_urlsafe(26);post('/studio/ai',password=pw,key=key,model='gemini-2.5-flash').raise_for_status();assert key not in c.get('/studio/ai').text

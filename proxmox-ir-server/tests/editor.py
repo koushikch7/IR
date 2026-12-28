@@ -20,4 +20,4 @@ with tempfile.TemporaryDirectory() as t:
         for dev in db.list_devices(): c.delete(p+'/'+dev['id'],headers=h).raise_for_status()
         from app.core.db import Database
         assert not Database(db.db_path).list_devices()
-        opts=dict(project='ir-test-project',client='ir-client',password=pw);assert post('/console/google',dict(opts,secret='a'*7)).status_code==400;assert post('/console/google',dict(opts,secret='a'*8)).status_code==200;field=SecretField();field.feed(c.get('/').text);assert field.limits==('8','256');print('PASS: rename keeps IDs and pulses, swap persisted, unplace vs delete, CSRF, empty catalog stays empty, 7/8 Google secret boundary.')
+        opts=dict(project='ir-test-project',client='ir-client',password=pw);assert post('/console/google',dict(opts,secret='a'*7)).status_code==400;assert post('/console/google',dict(opts,secret='a'*8)).status_code==200;field=SecretField();field.feed(c.get('/controller').text);assert field.limits==('8','256');print('PASS: rename keeps IDs and pulses, swap persisted, unplace vs delete, CSRF, empty catalog stays empty, 7/8 Google secret boundary.')

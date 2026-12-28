@@ -14,6 +14,6 @@
   document.addEventListener('DOMContentLoaded',()=>{
     apply(root.dataset.theme);
     document.getElementById('siteTheme').onclick=()=>{const v=root.dataset.theme==='dark'?'light':'dark';apply(v);try{localStorage.setItem(key,v)}catch{}};
-    const out=document.getElementById('siteLogout');if(out)out.onclick=async()=>{out.disabled=true;try{const r=await fetch('/console/logout',{method:'POST',credentials:'same-origin',headers:{'X-IR-UI':'1'}});if(!r.ok)throw Error();location.replace(['/home','/privacy','/guide'].includes(location.pathname)?location.pathname:'/')}catch{const status=document.getElementById('siteIdentity');if(status)status.textContent='Sign out failed. Retry.';out.disabled=false}};
+    const out=document.getElementById('siteLogout');if(out)out.onclick=async()=>{out.disabled=true;try{const r=await fetch('/console/logout',{method:'POST',credentials:'same-origin',headers:{'X-IR-UI':'1'}});if(!r.ok)throw Error();location.replace(['/home','/privacy','/guide'].includes(location.pathname)?location.pathname:'/controller')}catch{const status=document.getElementById('siteIdentity');if(status)status.textContent='Sign out failed. Retry.';out.disabled=false}};
   });
 })();

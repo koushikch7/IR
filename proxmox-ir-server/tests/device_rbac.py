@@ -62,7 +62,7 @@ def run(tmp):
             # Exercise the optional server-rendered slot even on JS-only templates.
             from unittest.mock import patch
             with patch('app.main.controller_html', side_effect=lambda text,*args,**kw: text+'<!--REMOTE_LIBRARY-->'):
-                page = call(who,'GET','/').text
+                page = call(who,'GET','/controller').text
             assert f'data-library-id="{hidden}"' not in page
             if who == 'viewer':
                 assert {d['id'] for d in devices} == {allowed}

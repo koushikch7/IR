@@ -13,7 +13,7 @@ class Markup(HTMLParser):
 with tempfile.TemporaryDirectory() as tmp:
     pw=secrets.token_urlsafe(28);os.environ.update(DB_PATH=tmp+'/test.db',ADMIN_PASSWORD=pw,IR_ADAPTER='mock',IR_ALLOW_BASIC='false',GOOGLE_PROJECT_ID='test-project',OAUTH_CLIENT_ID='testclient',OAUTH_CLIENT_SECRET=secrets.token_urlsafe(30));from app.main import app
     with TestClient(app,base_url='https://testserver') as c:
-        paths={'/home':'/home','/privacy':'/privacy','/':'/','/about':'/','/guide':None,'/oauth/authorize?client_id=testclient&redirect_uri=https://oauth-redirect.googleusercontent.com/r/test-project':'/'}
+        paths={'/':'/','/home':'/','/privacy':'/privacy','/controller':'/controller','/about':'/controller','/guide':None,'/oauth/authorize?client_id=testclient&redirect_uri=https://oauth-redirect.googleusercontent.com/r/test-project':'/controller'}
         for signed in [False,True,False]:
             if signed:c.post('/console/login',json={'username':'admin','password':pw},headers={'X-IR-UI':'1'}).raise_for_status()
             else:c.cookies.clear()
