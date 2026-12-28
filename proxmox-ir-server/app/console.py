@@ -147,7 +147,7 @@ def install(app,oauth,dbpath):
                     counts['recovered']+=1
                 if not b.get('expose_as_google_action'):
                     counts['voice_off']+=1
-                elif b.get('learned') and clean:
+                elif b.get('learned') and clean and b.get('voice_shortcut'):
                     eligible_scenes+=1
                     counts['scenes']+=1
                     scenes.append({
@@ -159,6 +159,9 @@ def install(app,oauth,dbpath):
                         'recovered':len(clean)!=len(raw),
                         'phrase':f"Hey Google, activate {dev['name']} {b['label']}",
                     })
+            from app.services.projector_macro import power_key
+            if power_key(dev):
+                eligible_scenes+=1;counts['scenes']+=1;scenes.append({'id':'macro::'+dev['id']+'::confirm_shutdown','device_id':dev['id'],'device_name':dev['name'],'label':'Confirm Shutdown','group':'sequence','recovered':False,'phrase':'Hey Google, activate '+dev['name']+' Confirm Shutdown'})
             if traits:
                 counts['appliances']+=1
             appliances.append({

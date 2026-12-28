@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert c.post(path+key+'/rename', headers=h, json={'name':old['label']}).status_code == 409
         assert c.post(path+key+'/rename', headers=h, json={'name':'Off shortcut'}).json()['key'] == key
         c.post('/api/v1/devices/boat-speaker/rename', headers=h, json={'name':'Speaker'}).raise_for_status()
+        c.post(path+key+'/google-mapping',headers=h,json={'shortcut':True}).raise_for_status()
         entries={x['id']:x for x in build_sync_payload('test','owner',db)['payload']['devices']}
         assert entries['btn::boat-speaker::'+key]['name']['name'] == 'Speaker Off shortcut'
         assert 'action.devices.traits.OnOff' not in entries.get('boat-speaker',{}).get('traits',[])

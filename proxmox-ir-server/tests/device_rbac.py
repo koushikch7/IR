@@ -44,6 +44,7 @@ def run(tmp):
             did = dev['id']
             call(user,'POST',f'/api/v1/devices/{did}/buttons',body=dict(label='Speed-2'))
             call(user,'POST',f'/api/v1/devices/{did}/buttons/speed_2/learn')
+            call(user,'POST',f'/api/v1/devices/{did}/buttons/speed_2/google-mapping',body={'shortcut':True})
         for source in ('preset:fan','copy:manager~shared_fan'):
             did=call('manager','POST','/studio/starters',body=dict(name=source.replace(':',' '),room='Test',source=source)).json()['id']
             assert db.get_device(did)['owner']=='manager'

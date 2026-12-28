@@ -194,6 +194,10 @@ class Database:
                 """
             )
 
+            if 'voice_shortcut' not in {r['name'] for r in conn.execute('PRAGMA table_info(buttons)')}:
+                conn.execute('ALTER TABLE buttons ADD COLUMN voice_shortcut INTEGER NOT NULL DEFAULT 0')
+                # Retain the explicitly requested single Speaker Power voice shortcut.
+                conn.execute("UPDATE buttons SET voice_shortcut=1 WHERE device_id='boat-speaker' AND key_slug='power_toggle' AND learned=1 AND expose_as_google_action=1")
             if 'owner' not in {r['name'] for r in conn.execute('PRAGMA table_info(devices)')}:
                 conn.execute("ALTER TABLE devices ADD COLUMN owner TEXT NOT NULL DEFAULT 'admin'")
             if 'subject' not in {r['name'] for r in conn.execute('PRAGMA table_info(oauth_codes)')}:

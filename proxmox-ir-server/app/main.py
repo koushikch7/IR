@@ -88,11 +88,13 @@ install_public_site(app,identity)
 # Keys are registered route templates, never URL prefixes. Unknown method/route
 # combinations (including unmatched slash variants) never reach the router.
 VIEW = {
+    ('POST','/api/v1/devices/{device_id}/confirm-shutdown'),
     ('GET','/controller'), ('GET','/about'), ('GET','/api/v1/devices'),
     ('GET','/studio/layout/{did}'), ('POST','/api/v1/devices/{device_id}/buttons/{key_slug}/send'),
     ('POST','/console/password'), ('POST','/console/logout'),
 }
 MANAGE = {
+    ('POST','/api/v1/devices/{device_id}/buttons/{key}/google-mapping'),
     ('GET','/console/access'), ('POST','/console/access'), ('POST','/console/accounts'),
     ('GET','/console/google/discovery'), ('GET','/studio/starters'), ('POST','/studio/starters'),
     ('POST','/studio/suggest'), ('POST','/studio/layout/{did}'), ('GET','/remote-library'),
@@ -223,7 +225,9 @@ async def readyz(request:Request):
 async def api_list_devices(request:Request):
     from app.core.capture import usable
     devices=db.list_devices(request.state.device_ids)
+    from app.services.projector_macro import power_key
     for dev in devices:
+        dev['confirm_shutdown']=bool(power_key(dev))
         for b in dev['buttons']:
             raw=b.get('raw_pulses_us') or []
             clean=usable(raw) if b.get('learned') else []
@@ -307,6 +311,33 @@ def duplicate_button(device_id:str,key:str,body:ButtonName):return edit_button_n
 
 @app.post('/api/v1/devices/{device_id}/buttons/{key}/rename')
 def rename_button(device_id:str,key:str,body:ButtonName):return edit_button_name(device_id,key,body.name,False)
+
+class GoogleMapping(BaseModel):
+    shortcut: bool
+    sound_mode: str | None=None
+
+@app.post('/api/v1/devices/{device_id}/buttons/{key}/google-mapping')
+def button_mapping(device_id:str,key:str,body:GoogleMapping):
+    dev=db.get_device(device_id);b=db.get_button(device_id,key)
+    if not dev or not b:raise HTTPException(404,'Unknown control')
+    hint=b['action_hint']
+    if body.sound_mode is not None:
+        if dev['category']!='SPEAKER' or body.sound_mode not in ('','movie','music','news','sports'):raise HTTPException(400,'Invalid speaker sound mode')
+        if body.sound_mode and any(x['learned'] and x['key_slug']!=key and x['action_hint']=='EQ:'+body.sound_mode for x in dev['buttons']):raise HTTPException(409,'Mode already assigned to another button')
+        hint='EQ:'+body.sound_mode if body.sound_mode else ('CUSTOM' if hint.startswith('EQ:') else hint)
+    with db._lock,db._connect() as c:c.execute('UPDATE buttons SET voice_shortcut=?,action_hint=? WHERE device_id=? AND key_slug=?',(int(body.shortcut),hint,device_id,key))
+    return {'ok':True}
+
+@app.post('/api/v1/devices/{device_id}/confirm-shutdown')
+async def confirm_shutdown(device_id:str):
+    from app.services.projector_macro import power_key, send_confirm
+    from app.core.capture import usable
+    dev=db.get_device(device_id);key=power_key(dev) if dev else None
+    if not key:raise HTTPException(409,'No eligible projector shutdown sequence')
+    b=key
+    try:await send_confirm(transceiver,b['raw_pulses_us'],b['frequency_hz'])
+    except Exception:raise HTTPException(503,'Sequence interrupted; check projector before trying again')
+    return {'ok':True,'simulated':IR_ADAPTER_MODE=='mock'}
 
 @app.delete('/api/v1/devices/{device_id}/buttons/{key}')
 def delete_control(device_id:str,key:str):

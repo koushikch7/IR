@@ -11,6 +11,8 @@ with tempfile.TemporaryDirectory() as t:
     for did,labels in [('boat-speaker',['Volume+','Volume-']),('projector',['Volume+','Volume-']),('ceiling-fan',['Speed-2','Speed-3','Power'])]:
         for i,label in enumerate(labels):db.upsert_button(did,'k'+str(i),label,'custom','CUSTOM',True,38000,[500,600,500,600,500,1000+i],True,100)
     def sync(): return {d['id']:d for d in build_sync_payload('1','test',db)['payload']['devices']}
+    assert len(sync())==3
+    with db._connect() as conn:conn.execute('UPDATE buttons SET voice_shortcut=1 WHERE learned=1')
     s=sync();assert len(s)==10 and s['projector']['type'].endswith('.TV') and s['boat-speaker']['attributes']['commandOnlyVolume'] and s['ceiling-fan']['attributes']['commandOnlyFanSpeed'];assert s['ceiling-fan']['attributes']['availableFanSpeeds']['speeds'][0]['speed_name']=='2'
     assert build_query_payload('q',['ceiling-fan'],db,False)['payload']['devices']['ceiling-fan']=={'online':False,'status':'OFFLINE'}
     def execute(d,cmd,params):return asyncio.run(handle_execute('e',[{'devices':[{'id':d}],'execution':[{'command':'action.devices.commands.'+cmd,'params':params}]}],db,tx))['payload']['commands'][0]['status']
