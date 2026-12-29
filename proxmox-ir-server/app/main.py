@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.adapters.bluetooth_adapter import BluetoothTransportAdapter
 from app.adapters.elksmart_adapter import ElkSmartUSBAdapter
-from app.core.db import Database
+from app.core.db import Database, owned_device_id
 from app.services.google_smarthome import (
     build_query_payload,
     build_sync_payload,
@@ -73,36 +73,91 @@ def _slugify(value: str) -> str:
 
 
 # Browser Basic auth is used only over an SSH-forwarded socket or HTTPS.
-from base64 import b64decode
+from starlette.routing import Match
+from app import accounts
 from collections import deque
 from time import monotonic
 from urllib.parse import urlsplit
 from app.console import install
-valid_session=install(app,oauth,DB_PATH)
+identity=install(app,oauth,DB_PATH)
 failures = deque(maxlen=10)
-@app.middleware("http")
+from app.site_shell import controller_html
+from app.public_site import PUBLIC, install as install_public_site
+install_public_site(app,identity)
+
+# Keys are registered route templates, never URL prefixes. Unknown method/route
+# combinations (including unmatched slash variants) never reach the router.
+VIEW = {
+    ('POST','/api/v1/devices/{device_id}/confirm-shutdown'),
+    ('GET','/controller'), ('GET','/about'), ('GET','/api/v1/devices'),
+    ('GET','/studio/layout/{did}'), ('POST','/api/v1/devices/{device_id}/buttons/{key_slug}/send'),
+    ('POST','/console/password'), ('POST','/console/logout'),
+}
+MANAGE = {
+    ('POST','/api/v1/devices/{device_id}/buttons/{key}/google-mapping'),
+    ('GET','/console/access'), ('POST','/console/access'), ('POST','/console/accounts'),
+    ('GET','/console/google/discovery'), ('GET','/studio/starters'), ('POST','/studio/starters'),
+    ('POST','/studio/suggest'), ('POST','/studio/layout/{did}'), ('GET','/remote-library'),
+    ('GET','/exports/learned.json'), ('GET','/exports/file/{did}/{filename}'), ('GET','/exports/flipper/{did}'),
+    ('POST','/api/v1/devices'), ('DELETE','/api/v1/devices/{device_id}'),
+    ('POST','/api/v1/devices/{device_id}/rename'), ('POST','/api/v1/devices/{device_id}/buttons'),
+    ('POST','/api/v1/devices/{device_id}/buttons/{key_slug}/learn'),
+    ('POST','/api/v1/devices/{device_id}/buttons/{key}/duplicate'),
+    ('POST','/api/v1/devices/{device_id}/buttons/{key}/rename'),
+    ('DELETE','/api/v1/devices/{device_id}/buttons/{key}'),
+    ('GET','/healthz'), ('GET','/readyz'),
+}
+OWNER = {('GET','/api/v1/audit'), ('GET','/console/google'), ('POST','/console/google'),
+         ('GET','/studio/ai'), ('POST','/studio/ai'), ('GET','/api/v1/bluetooth/scan')}
+LINK = {('GET','/oauth/authorize'), ('POST','/oauth/authorize'), ('POST','/oauth/token'),
+        ('POST','/api/v1/google/fulfillment')}
+
+def device_ids(who):
+    lookup = accounts.allowed_device_ids if who['role']=='user' else accounts.owned_device_ids
+    return lookup(DB_PATH,who['username'])
+
+def matched_route(routes, scope):
+    for route in routes:
+        match, child = route.matches(scope)
+        if match == Match.FULL:
+            if hasattr(route, 'original_router'):
+                # FastAPI 0.168 keeps included APIRouters in the route tree.
+                return matched_route(route.original_router.routes, scope)
+            return (scope['method'], route.path), child.get('path_params', {})
+    return None, {}
+
+@app.middleware('http')
 async def private_ui(request, call_next):
-    path = request.url.path
-    if path.startswith("/oauth/") or path == "/api/v1/google/fulfillment":
+    path, method = request.url.path, request.method
+    if method in ('GET','HEAD') and path in PUBLIC: return await call_next(request)
+    key, params = matched_route(app.routes, request.scope)
+    if key in LINK:
         if not oauth.project_id or not oauth.client_secret or not oauth.client_id:
-            return JSONResponse({"detail":"Google linking not configured"}, status_code=503)
-        if path == "/oauth/authorize" and request.method == "POST":
+            return JSONResponse({'detail':'Google linking not configured'}, status_code=503)
+        if key == ('POST','/oauth/authorize'):
             while failures and monotonic()-failures[0]>60: failures.popleft()
-            if len(failures)>=10: return JSONResponse({"detail":"Try later"},status_code=429)
+            if len(failures)>=10: return JSONResponse({'detail':'Try later'},status_code=429)
             failures.append(monotonic())
         return await call_next(request)
-    try:
-        scheme, encoded = request.headers.get("Authorization", "").split(" ",1)
-        user, pw = b64decode(encoded, validate=True).decode().split(":",1)
-        allowed = scheme.lower()=="basic" and user=="admin" and oauth.verify_admin_password(pw)
-    except (ValueError, UnicodeError): allowed=False
-    if not (allowed or valid_session(request) or path=='/console/login'):
-        if path=='/' and request.method=='GET':
-            return HTMLResponse((STATIC_DIR/'login.html').read_text(),headers={'Cache-Control':'no-store'})
+    who = request.state.identity = identity(request)
+    auth_route = key in {('GET','/console/me'), ('POST','/console/login')}
+    if not who and not auth_route:
+        if key in {('GET','/controller'), ('GET','/about')}:
+            return HTMLResponse(controller_html((STATIC_DIR/'login.html').read_text(),login=True),headers={'Cache-Control':'no-store'})
         return JSONResponse({'detail':'Sign in required'},status_code=401)
     origin=request.headers.get('origin')
-    if request.method not in ('GET','HEAD') and (request.headers.get('X-IR-UI')!='1' or (origin and urlsplit(origin).netloc!=request.headers.get('host'))):
+    if method not in ('GET','HEAD') and (request.headers.get('X-IR-UI')!='1' or (origin and urlsplit(origin).netloc!=request.headers.get('host'))):
         return JSONResponse({'detail':'Invalid control request'},status_code=403)
+    if not auth_route:
+        role = who['role']
+        asset = key in {('GET','/static'),('HEAD','/static')} and path in {
+            '/static/'+name for name in ('access.js','console.js','studio.js','design.css','responsive.css','handbook.css','remote.svg')}
+        if not (asset or key in VIEW or (role in ('owner','admin') and key in MANAGE) or (role=='owner' and key in OWNER)):
+            return JSONResponse({'detail':'Forbidden'},status_code=403)
+        request.state.device_ids = device_ids(who)
+        did = params.get('device_id',params.get('did'))
+        if did is not None and did not in request.state.device_ids:
+            return JSONResponse({'detail':'Unknown device'},status_code=404)
     result=await call_next(request);result.headers['Cache-Control']='no-store';return result
 
 class CreateDeviceBody(BaseModel):
@@ -134,14 +189,20 @@ GOOGLE_TYPES = {
 
 from app.remote_library import install as install_library, render as render_library
 install_library(app,DB_PATH)
+from app.presets import install as install_presets
+install_presets(app,db)
 
-@app.get("/", response_class=HTMLResponse)
-async def serve_pwa():
+@app.get("/controller", response_class=HTMLResponse)
+async def serve_pwa(request:Request):
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
         return HTMLResponse("<h1>Ocrustar IR Server running</h1>")
-    return HTMLResponse(index_file.read_text(encoding="utf-8").replace("<!--REMOTE_LIBRARY-->",render_library(DB_PATH)))
+    return HTMLResponse(controller_html(index_file.read_text(encoding="utf-8"),request.state.identity).replace("<!--REMOTE_LIBRARY-->",render_library(DB_PATH,request.state.device_ids) if request.state.identity["role"] != "user" else ""))
 
+
+@app.get('/about',response_class=HTMLResponse)
+async def about(request:Request):
+    return HTMLResponse(controller_html((STATIC_DIR/'handbook.html').read_text(encoding='utf-8'),request.state.identity,target='guide'))
 
 @app.get("/healthz")
 async def healthz():
@@ -149,34 +210,51 @@ async def healthz():
 
 
 @app.get("/readyz")
-async def readyz():
+async def readyz(request:Request):
     ir_health = await transceiver.health_check()
     bt_health = await bluetooth.health_check()
     return {
         "status": "ready",
         "ir_hardware": ir_health.__dict__,
         "bluetooth_future": bt_health.__dict__,
-        "device_count": len(db.list_devices()),
+        "device_count": len(request.state.device_ids),
     }
 
 
 @app.get("/api/v1/devices")
-async def api_list_devices():
+async def api_list_devices(request:Request):
     from app.core.capture import usable
-    devices=db.list_devices()
+    devices=db.list_devices(request.state.device_ids)
+    from app.services.projector_macro import power_key
     for dev in devices:
-        for b in dev['buttons']:b['replayable']=bool(b['learned'] and usable(b['raw_pulses_us']))
+        dev['confirm_shutdown']=bool(power_key(dev))
+        for b in dev['buttons']:
+            raw=b.get('raw_pulses_us') or []
+            clean=usable(raw) if b.get('learned') else []
+            b['replayable']=bool(b.get('learned') and clean)
+            if request.state.identity['role']=='user':
+                b.pop('raw_pulses_us',None)
+                b.pop('frequency_hz',None)
+            if not b.get('learned'):
+                b['capture_state']='unlearned'
+            elif not clean:
+                b['capture_state']='invalid'
+            elif len(clean)!=len(raw):
+                b['capture_state']='recovered_nec'
+            else:
+                b['capture_state']='usable'
     return {"devices": devices}
 
 
 @app.post("/api/v1/devices")
 async def api_create_device(body: CreateDeviceBody, request: Request):
-    dev_id = _slugify(body.name)
+    dev_id = owned_device_id(request.state.identity["username"], _slugify(body.name))
     if db.get_device(dev_id):
         raise HTTPException(status_code=409, detail=f"Device '{dev_id}' already exists.")
     dev = db.create_device(
         {
             "id": dev_id,
+            "owner": request.state.identity["username"],
             "name": body.name.strip(),
             "room": body.room.strip(),
             "category": body.category,
@@ -197,11 +275,11 @@ class RenameDevice(BaseModel):
     name: str = Field(min_length=1, max_length=60)
 
 @app.post('/api/v1/devices/{device_id}/rename')
-def rename_device(device_id: str, body: RenameDevice):
+def rename_device(device_id: str, body: RenameDevice, request: Request):
     name=body.name.strip()
     if not name: raise HTTPException(400,'Name cannot be blank')
     with db._lock, db._connect() as conn:
-        if conn.execute('SELECT 1 FROM devices WHERE lower(name)=lower(?) AND id<>?',(name,device_id)).fetchone():
+        if conn.execute('SELECT 1 FROM devices WHERE lower(name)=lower(?) AND id<>? AND owner=?',(name,device_id,request.state.identity['username'])).fetchone():
             raise HTTPException(409,'Device name already in use')
         if not conn.execute('UPDATE devices SET name=? WHERE id=?',(name,device_id)).rowcount:
             raise HTTPException(404,'Unknown device')
@@ -233,6 +311,33 @@ def duplicate_button(device_id:str,key:str,body:ButtonName):return edit_button_n
 
 @app.post('/api/v1/devices/{device_id}/buttons/{key}/rename')
 def rename_button(device_id:str,key:str,body:ButtonName):return edit_button_name(device_id,key,body.name,False)
+
+class GoogleMapping(BaseModel):
+    shortcut: bool
+    sound_mode: str | None=None
+
+@app.post('/api/v1/devices/{device_id}/buttons/{key}/google-mapping')
+def button_mapping(device_id:str,key:str,body:GoogleMapping):
+    dev=db.get_device(device_id);b=db.get_button(device_id,key)
+    if not dev or not b:raise HTTPException(404,'Unknown control')
+    hint=b['action_hint']
+    if body.sound_mode is not None:
+        if dev['category']!='SPEAKER' or body.sound_mode not in ('','movie','music','news','sports'):raise HTTPException(400,'Invalid speaker sound mode')
+        if body.sound_mode and any(x['learned'] and x['key_slug']!=key and x['action_hint']=='EQ:'+body.sound_mode for x in dev['buttons']):raise HTTPException(409,'Mode already assigned to another button')
+        hint='EQ:'+body.sound_mode if body.sound_mode else ('CUSTOM' if hint.startswith('EQ:') else hint)
+    with db._lock,db._connect() as c:c.execute('UPDATE buttons SET voice_shortcut=?,action_hint=? WHERE device_id=? AND key_slug=?',(int(body.shortcut),hint,device_id,key))
+    return {'ok':True}
+
+@app.post('/api/v1/devices/{device_id}/confirm-shutdown')
+async def confirm_shutdown(device_id:str):
+    from app.services.projector_macro import power_key, send_confirm
+    from app.core.capture import usable
+    dev=db.get_device(device_id);key=power_key(dev) if dev else None
+    if not key:raise HTTPException(409,'No eligible projector shutdown sequence')
+    b=key
+    try:await send_confirm(transceiver,b['raw_pulses_us'],b['frequency_hz'])
+    except Exception:raise HTTPException(503,'Sequence interrupted; check projector before trying again')
+    return {'ok':True,'simulated':IR_ADAPTER_MODE=='mock'}
 
 @app.delete('/api/v1/devices/{device_id}/buttons/{key}')
 def delete_control(device_id:str,key:str):
@@ -304,6 +409,7 @@ async def api_learn_button(device_id: str, key_slug: str, request: Request):
             "button": btn,
             "quality_score": signal.quality_score,
             "quality_status": signal.quality_status,
+            "capture_state": "usable",
             "issues": signal.issues,
             "simulated": signal.simulated,
         }
@@ -326,6 +432,7 @@ async def api_audit():
 # --- Google Home OAuth 2.0 + PKCE Endpoints ---
 @app.get("/oauth/authorize", response_class=HTMLResponse)
 async def oauth_authorize_form(
+    request: Request,
     client_id: str = "",
     redirect_uri: str = "",
     state: str = "",
@@ -335,24 +442,35 @@ async def oauth_authorize_form(
     if not oauth.is_redirect_allowed(redirect_uri):
         raise HTTPException(status_code=400, detail="Redirect URI is not allowed for this Google Home project.")
     safe = html.escape
-    return HTMLResponse(
-        f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Link Ocrustar IR to Google Home</title>
-        <style>body{{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
-        .card{{background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:28px;max-width:380px;width:100%}}
-        input,button{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;font-size:14px}}
-        input{{border:1px solid #94a3b8;margin:8px 0 16px}}button{{background:#0369a1;color:#fff;border:none;font-weight:600;cursor:pointer}}</style></head>
-        <body><div class="card"><h2 style="margin-top:0">Link Google Home</h2>
-        <p style="font-size:13px;color:#475569">Enter your server admin password to allow Google Home to control all IR appliances and exposed buttons.</p>
+    return HTMLResponse(controller_html(
+        f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>IR Console · Link Google Home</title>
+        <style>
+        *{{box-sizing:border-box}}body{{font:15px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
+        .card{{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:28px;max-width:400px;width:100%}}
+        small{{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--accent);margin-bottom:6px}}
+        h1{{font-size:22px;margin:0 0 8px;letter-spacing:-.02em}}p{{font-size:14px;color:var(--ink-soft);margin:0 0 18px}}
+        label{{display:block;font-size:13px;font-weight:600;margin-bottom:6px}}
+        input,button{{width:100%;font:inherit;padding:11px 12px;border-radius:8px}}
+        input{{background:var(--input-bg);color:var(--ink);border:1px solid var(--line-strong);margin-bottom:16px}}
+        button{{background:var(--accent);color:#06201b;border:none;font-weight:600;cursor:pointer;min-height:44px}}
+        @media(prefers-color-scheme:light){{button{{color:#ffffff}}}}
+        button:hover{{background:var(--accent-hover)}}
+        input:focus-visible,button:focus-visible{{outline:2px solid var(--accent);outline-offset:2px}}
+        </style></head>
+        <body class="consent-page"><!--SITE_HEADER--><main class="card" id="main" tabindex="-1"><small>IR Console · Google Home</small><h1>Link your account</h1>
+        <p>Enter your controller credentials to allow Google Home to control eligible appliances and voice-enabled buttons.</p>
         <form method="post" action="/oauth/authorize">
         <input type="hidden" name="client_id" value="{safe(client_id)}">
         <input type="hidden" name="redirect_uri" value="{safe(redirect_uri)}">
         <input type="hidden" name="state" value="{safe(state)}">
         <input type="hidden" name="code_challenge" value="{safe(code_challenge)}">
         <input type="hidden" name="code_challenge_method" value="{safe(code_challenge_method)}">
-        <label style="font-size:12px;font-weight:600">Admin Password</label>
-        <input type="password" name="password" required autocomplete="current-password">
-        <button type="submit">Authorize Google Home</button></form></div></body></html>"""
+        <label for="username">Username</label>
+        <input id="username" name="username" required autocomplete="username">
+        <label for="pw">Password</label>
+        <input id="pw" type="password" name="password" required autocomplete="current-password">
+        <button type="submit">Authorize Google Home</button></form><p><a href="/privacy" target="_blank" rel="noopener">Privacy policy</a></p></main></body></html>""",identity(request)),headers={"Cache-Control":"private, no-store","Vary":"Cookie, Authorization"}
     )
 
 
@@ -364,12 +482,14 @@ async def oauth_authorize_submit(
     code_challenge: str = Form(""),
     code_challenge_method: str = Form("S256"),
     password: str = Form(...),
+    username: str = Form("admin"),
 ):
     if not oauth.is_redirect_allowed(redirect_uri):
         raise HTTPException(status_code=400, detail="Disallowed redirect_uri.")
-    if not oauth.verify_admin_password(password):
-        raise HTTPException(status_code=401, detail="Invalid admin password.")
-    code = oauth.create_auth_code(client_id, redirect_uri, code_challenge or None, code_challenge_method or None)
+    if client_id != oauth.client_id: raise HTTPException(400,"Unknown client")
+    if not oauth.verify_login(username,password):
+        raise HTTPException(status_code=401, detail="Invalid credentials.")
+    code = oauth.create_auth_code(client_id, redirect_uri, code_challenge or None, code_challenge_method or None, subject=username)
     db.log_audit("oauth", "AUTHORIZE", f"Issued code for {client_id}")
     from urllib.parse import quote
     sep = "&" if "?" in redirect_uri else "?"
@@ -418,6 +538,9 @@ async def google_fulfillment(request: Request):
     except PermissionError as exc:
         return JSONResponse(status_code=401, content={"error": str(exc)})
 
+    who = oauth.account_identity(user_id)
+    if not who: return JSONResponse({'error':'Unknown account'},status_code=401)
+    visible = device_ids(who)
     body: dict[str, Any] = await request.json()
     request_id = str(body.get("requestId", ""))
     inputs = body.get("inputs") or []
@@ -428,22 +551,24 @@ async def google_fulfillment(request: Request):
     payload = inputs[0].get("payload") or {}
 
     if intent == "action.devices.SYNC":
-        reply=build_sync_payload(request_id, user_id, db)
-        import logging
+        reply=build_sync_payload(request_id, user_id, db, visible)
+        import logging, datetime
         listing=reply['payload']['devices']; scenes=sum(d['type']=='action.devices.types.SCENE' for d in listing)
-        logging.getLogger('uvicorn.error').info('Google SYNC: %d appliances, %d scenes',len(listing)-scenes,scenes)
+        appliances=len(listing)-scenes
+        app.state.last_google_sync={'username':user_id,'timestamp':datetime.datetime.now(datetime.timezone.utc).isoformat(),'appliances':appliances,'scenes':scenes}
+        logging.getLogger('uvicorn.error').info('Google SYNC: %d appliances, %d scenes',appliances,scenes)
         return reply
 
     if intent == "action.devices.QUERY":
         ids = [str(d.get("id", "")) for d in payload.get("devices", [])]
-        return build_query_payload(request_id, ids, db,(await transceiver.health_check()).connected)
+        return build_query_payload(request_id, ids, db,(await transceiver.health_check()).connected, visible)
 
     if intent == "action.devices.EXECUTE":
-        return await handle_execute(request_id, payload.get("commands", []), db, transceiver)
+        return await handle_execute(request_id, payload.get("commands", []), db, transceiver, visible)
 
     if intent == "action.devices.DISCONNECT":
-        db.revoke_all_tokens()
-        db.log_audit("google-home", "DISCONNECT", "Revoked all OAuth refresh tokens")
+        db.disconnect(user_id)
+        db.log_audit("google-home", "DISCONNECT", "Revoked linked account tokens")
         return {}
 
     raise HTTPException(status_code=400, detail=f"Unsupported intent: {intent}")

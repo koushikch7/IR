@@ -1,0 +1,10 @@
+# Accounts and device sharing — preview
+
+Sign in with username `admin` and the existing **preview** app password. This is the installation owner. Existing remotes are assigned to that owner. Other admins start with empty device libraries. No default secondary users or passwords are created.
+
+1. Open Settings → People and device access. Create a username and initial password. Only the owner can appoint another admin; a group admin can create regular users. Give passwords privately. Each account can change its own password in Settings.
+2. In Share your remotes, choose or type an existing regular username. Select membership and check the devices, then save. New memberships have no implicit device rights. A user can receive independent grants from multiple admins. An admin can share only devices they own.
+3. Sign in as the regular user: Remote control lists only their assigned remotes. They may operate controls, not create, duplicate, learn, edit, export or delete devices. Grant changes are checked on subsequent requests. Uncheck devices or remove membership to revoke access.
+4. Owner-only controls include Google/Gemini credentials and global audit data. OAuth consent associates Google with the local username rather than a shared home identity. Linking must be done again after upgrading from single-owner OAuth. Unlinking an account is scoped to that account; preview has mock hardware and no production Google credentials.
+
+Authenticated browser sessions are account-bound, time-limited and stored as token fingerprints. Password changes revoke that account’s older sessions. Older single-account browser sessions require a new sign-in. The running preview ignores forwarded HTTP Basic credentials: Nginx/Cloudflare authentication is independent of the app login. Preview tests use temporary SQLite databases and simulated IR. Back up the database and private settings together before any production migration. This is a role model for the app, not isolation from a trusted Proxmox/database administrator.

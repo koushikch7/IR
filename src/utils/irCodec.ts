@@ -42,6 +42,107 @@ export function parseRawPulses(input: string): number[] {
 }
 
 /**
+ * Parse microsecond timings while preserving zeros/negatives so conservative
+ * recovery logic (matching proxmox-ir-server/app/core/capture.py) can inspect them.
+ */
+export function parseRawPulsesPreserveZeros(input: string): number[] {
+  return input
+    .split(/[\s,;]+/)
+    .map((token) => token.trim())
+    .filter(Boolean)
+    .map((token) => Number(token.replace(/^\+/, '').replace(/^-/, '')))
+    .filter((n) => Number.isFinite(n))
+    .map((n) => Math.round(n));
+}
+
+export interface ConservativeRecoveryResult {
+  state: 'usable' | 'recovered_nec' | 'invalid';
+  usablePulses: number[];
+  reason: string;
+}
+
+/**
+ * Exact TypeScript mirror of proxmox-ir-server/app/core/capture.py:usable().
+ * Never edits the archived capture; recovers only an intact leading 32-bit NEC frame.
+ */
+export function evaluateConservativeRecovery(pulsesUs: number[]): ConservativeRecoveryResult {
+  if (pulsesUs.length >= 6 && pulsesUs.every((t) => Number.isInteger(t) && t > 0)) {
+    return {
+      state: 'usable',
+      usablePulses: pulsesUs,
+      reason: 'All pulse timings are positive integers and safe for replay/export.',
+    };
+  }
+  const f = pulsesUs.slice(0, 67);
+  if (f.length === 67) {
+    const bits: number[] = [];
+    for (let i = 3; i < 66; i += 2) bits.push(f[i]);
+    const headerOk = f[0] > 8000 && f[0] < 10000 && f[1] > 3800 && f[1] < 5000;
+    const marksOk = f.filter((_, idx) => idx >= 2 && idx % 2 === 0).every((t) => t > 350 && t < 800);
+    const bitsOk = bits.every((t) => (t > 350 && t < 800) || (t > 1300 && t < 2000));
+    if (headerOk && marksOk && bitsOk) {
+      const data = [0, 8, 16, 24].map((offset) => {
+        let byte = 0;
+        for (let i = 0; i < 8; i++) {
+          if (bits[offset + i] > 1000) byte |= 1 << i;
+        }
+        return byte;
+      });
+      if ((data[0] ^ data[1]) === 255 && (data[2] ^ data[3]) === 255) {
+        return {
+          state: 'recovered_nec',
+          usablePulses: f,
+          reason: `Recovered intact leading NEC frame (0x${data[0].toString(16).padStart(2, '0').toUpperCase()} / 0x${data[2].toString(16).padStart(2, '0').toUpperCase()}) while preserving the raw archive.`,
+        };
+      }
+    }
+  }
+  return {
+    state: 'invalid',
+    usablePulses: [],
+    reason: 'Zero-length or corrupt pulse timings without a valid leading NEC frame. Re-learn this button from the physical remote.',
+  };
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function toLircConfigFormat(opts: {
+  remoteName: string;
+  frequencyHz: number;
+  buttons: Array<{ label: string; pulsesUs: number[]; frequencyHz?: number }>;
+}): string {
+  const slug = opts.remoteName.replace(/[^A-Za-z0-9_-]/g, '_') || 'remote';
+  const lines = ['begin remote', `  name ${slug}`, '  flags RAW_CODES', `  frequency ${opts.frequencyHz}`, '  gap 40000', '  begin raw_codes'];
+  for (const btn of opts.buttons) {
+    const clean = btn.pulsesUs.length % 2 === 0 ? btn.pulsesUs.slice(0, -1) : btn.pulsesUs;
+    lines.push(`    name ${btn.label.replace(/[\s#]+/g, '_')}`);
+    for (let i = 0; i < clean.length; i += 8) {
+      lines.push(`      ${clean.slice(i, i + 8).join(' ')}`);
+    }
+  }
+  lines.push('  end raw_codes', 'end remote', '');
+  return lines.join('\n');
+}
+
+export function toIrplusXmlFormat(opts: {
+  manufacturer: string;
+  model: string;
+  buttons: Array<{ label: string; pulsesUs: number[] }>;
+}): string {
+  const rows = opts.buttons
+    .map((b) => `  <button label="${escapeXml(b.label)}">${b.pulsesUs.join(' ')}</button>`)
+    .join('\n');
+  return `<?xml version="1.0" encoding="utf-8"?>\n<irplus>\n  <device manufacturer="${escapeXml(opts.manufacturer || 'Learned')}" model="${escapeXml(opts.model)}" format="WINLIRC_RAW">\n${rows}\n  </device>\n</irplus>\n`;
+}
+
+/**
  * Convert raw microsecond timings (mark, space, mark, space...) to standard
  * learned Pronto Hex (format 0000).
  */
@@ -356,5 +457,24 @@ export const SAMPLE_IR_SIGNALS: IrSignalSample[] = [
       420, 610, 880, 480, 390, 73000, 550,
     ],
     notes: 'Deliberately noisy capture illustrating short glare spikes, off-nominal carrier, high jitter, and odd trailing edge.',
+  },
+  {
+    id: 'nec-corrupt-tail-recovery',
+    name: 'NEC Corrupt Tail (Recovery Demo)',
+    brand: 'LG',
+    category: 'TV',
+    protocol: 'NEC',
+    addressHex: '04 00 00 00',
+    commandHex: '02 00 00 00',
+    frequencyHz: 38000,
+    dutyCycle: 0.33,
+    rawPulsesUs: [
+      9000, 4500, 560, 560, 560, 560, 560, 1690, 560, 560, 560, 560, 560, 560, 560, 560,
+      560, 560, 560, 1690, 560, 1690, 560, 560, 560, 1690, 560, 1690, 560, 1690, 560, 1690,
+      560, 1690, 560, 560, 560, 1690, 560, 560, 560, 560, 560, 560, 560, 560, 560, 560,
+      560, 560, 560, 1690, 560, 560, 560, 1690, 560, 1690, 560, 1690, 560, 1690, 560, 1690,
+      560, 1690, 560, 39500, 0, 120, 0,
+    ],
+    notes: 'Mirrors capture.py recovery: trailing zero-length glitches are stripped on replay/export when the leading 67-edge NEC frame passes checksum.',
   },
 ];

@@ -107,6 +107,12 @@ SEED_DEVICES = [
 ]
 
 
+def owned_device_id(owner: str, slug: str) -> str:
+    # Account names and generated slugs cannot contain '~'. Keep existing
+    # bootstrap IDs stable, and never recycle an ID across two owners.
+    return slug if owner == 'admin' else f'{owner}~{slug}'
+
+
 class Database:
     """Thread-safe parameterized SQLite WAL store for devices, learned IR buttons, OAuth tokens, and audit logs."""
 
@@ -188,6 +194,17 @@ class Database:
                 """
             )
 
+            if 'voice_shortcut' not in {r['name'] for r in conn.execute('PRAGMA table_info(buttons)')}:
+                conn.execute('ALTER TABLE buttons ADD COLUMN voice_shortcut INTEGER NOT NULL DEFAULT 0')
+                # Retain the explicitly requested single Speaker Power voice shortcut.
+                conn.execute("UPDATE buttons SET voice_shortcut=1 WHERE device_id='boat-speaker' AND key_slug='power_toggle' AND learned=1 AND expose_as_google_action=1")
+            if 'owner' not in {r['name'] for r in conn.execute('PRAGMA table_info(devices)')}:
+                conn.execute("ALTER TABLE devices ADD COLUMN owner TEXT NOT NULL DEFAULT 'admin'")
+            if 'subject' not in {r['name'] for r in conn.execute('PRAGMA table_info(oauth_codes)')}:
+                conn.execute('ALTER TABLE oauth_codes ADD COLUMN subject TEXT')
+                # Pre-RBAC refresh tokens carry no verified local account subject.
+                conn.execute('UPDATE oauth_refresh_tokens SET revoked=1')
+
     def seed_if_empty(self) -> None:
         with self._lock, self._connect() as conn:
             conn.execute('CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY)')
@@ -255,10 +272,17 @@ class Database:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def list_devices(self) -> list[dict[str, Any]]:
+    def list_devices(self, ids=None) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            dev_rows = conn.execute("SELECT * FROM devices ORDER BY created_at ASC").fetchall()
-            btn_rows = conn.execute("SELECT * FROM buttons ORDER BY group_name ASC, label ASC").fetchall()
+            params = tuple(ids or ())
+            if ids is not None and not params: return []
+            marks = ','.join('?' for _ in params)
+            def rows(table, key, order):
+                where = f' WHERE {key} IN ({marks})' if ids is not None else ''
+                return conn.execute(f'SELECT * FROM {table}{where} ORDER BY {order}', params).fetchall()
+            conn.execute('BEGIN')
+            dev_rows = rows('devices', 'id', 'created_at')
+            btn_rows = rows('buttons', 'device_id', 'group_name, label')
 
         btns_by_dev: dict[str, list[dict[str, Any]]] = {}
         for b in btn_rows:
@@ -278,7 +302,7 @@ class Database:
         return result
 
     def get_device(self, device_id: str) -> dict[str, Any] | None:
-        for d in self.list_devices():
+        for d in self.list_devices({device_id}):
             if d["id"] == device_id:
                 return d
         return None
@@ -287,8 +311,8 @@ class Database:
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO devices (id, name, room, category, google_type, brand, model, transport, bluetooth_mac, protocol, has_discrete_power, state_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO devices (id, name, room, category, google_type, brand, model, transport, bluetooth_mac, protocol, has_discrete_power, state_json, created_at, owner)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload["id"],
@@ -303,7 +327,7 @@ class Database:
                     payload.get("protocol", "RAW"),
                     1 if payload.get("has_discrete_power") else 0,
                     json.dumps(payload.get("state", {"on": False})),
-                    time.time(),
+                    time.time(), payload.get("owner", "admin"),
                 ),
             )
         return self.get_device(payload["id"])  # type: ignore[return-value]
@@ -416,18 +440,20 @@ class Database:
         code_challenge: str | None,
         code_challenge_method: str | None,
         ttl_s: int = 90,
+        subject: str = "admin",
     ) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, code_challenge_method, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, code_challenge_method, expires_at, subject)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (code, client_id, redirect_uri, code_challenge, code_challenge_method, time.time() + ttl_s),
+                (code, client_id, redirect_uri, code_challenge, code_challenge_method, time.time() + ttl_s, subject),
             )
 
     def consume_oauth_code(self, code: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM oauth_codes WHERE code = ?", (code,)).fetchone()
             conn.execute("DELETE FROM oauth_codes WHERE code = ?", (code,))
             if not row or row["expires_at"] < time.time():
@@ -445,12 +471,13 @@ class Database:
         old_token = hashlib.sha256(old_token.encode()).hexdigest()
         new_token = hashlib.sha256(new_token.encode()).hexdigest()
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM oauth_refresh_tokens WHERE token = ?", (old_token,)).fetchone()
             if not row:
                 return None
             if row["revoked"]:
-                # Reuse detected: revoke entire client token family
-                conn.execute("UPDATE oauth_refresh_tokens SET revoked = 1 WHERE client_id = ?", (row["client_id"],))
+                # Reuse affects only this account and client.
+                conn.execute("UPDATE oauth_refresh_tokens SET revoked = 1 WHERE client_id = ? AND user_id = ?", (row["client_id"],row["user_id"]))
                 return None
             if row["client_id"] != client_id:
                 return None
@@ -460,6 +487,15 @@ class Database:
                 (new_token, row["user_id"], client_id, time.time()),
             )
             return str(row["user_id"])
+
+    def active_link(self, fingerprint, subject):
+        with self._connect() as conn:
+            return bool(conn.execute('SELECT 1 FROM oauth_refresh_tokens WHERE token=? AND user_id=? AND revoked=0', (fingerprint,subject)).fetchone())
+
+    def disconnect(self, subject):
+        with self._lock, self._connect() as conn:
+            conn.execute('UPDATE oauth_refresh_tokens SET revoked=1 WHERE user_id=?', (subject,))
+            conn.execute('DELETE FROM oauth_codes WHERE subject=?', (subject,))
 
     def revoke_all_tokens(self) -> None:
         with self._lock, self._connect() as conn:

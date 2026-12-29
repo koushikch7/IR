@@ -50,7 +50,7 @@ const NAV_ITEMS: Array<{
   { id: 'codec', label: 'Signal Codec Lab', breadcrumb: 'Signal Codec & QA Lab', icon: Cpu },
   { id: 'ai-studio', label: 'AI Remote Studio', breadcrumb: 'AI Identification Studio', icon: Layers },
   { id: 'google-home', label: 'Google Home & MCP', breadcrumb: 'Google Home & MCP', icon: TerminalSquare },
-  { id: 'deploy-kit', label: 'Proxmox Deploy Kit', breadcrumb: 'Milestone 1 Deploy Kit', icon: Download },
+  { id: 'deploy-kit', label: 'Deploy Kit & Docs', breadcrumb: 'Deploy Kit & CT108 Docs', icon: Download },
 ];
 
 export default function App() {
@@ -59,7 +59,10 @@ export default function App() {
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(STORAGE_THEME_KEY) === 'dark';
+      const saved = localStorage.getItem(STORAGE_THEME_KEY);
+      if (saved === 'dark') return true;
+      if (saved === 'light') return false;
+      return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
     } catch {
       return false;
     }
@@ -225,7 +228,7 @@ export default function App() {
                 onClick={() => navigateTo(item.id)}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                    ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
@@ -245,7 +248,7 @@ export default function App() {
           </div>
           <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
             <div
-              className="h-full bg-sky-700 dark:bg-sky-500 transition-transform origin-left"
+              className="h-full bg-teal-700 dark:bg-teal-400 transition-transform origin-left"
               style={{ width: `${Math.round((adoptedCount / ENTERPRISE_ENHANCEMENTS.length) * 100)}%` }}
             />
           </div>
@@ -293,7 +296,7 @@ export default function App() {
                     onClick={() => navigateTo(item.id)}
                     className={`w-full flex items-center gap-3 px-3 py-3 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                       active
-                        ? 'bg-sky-50 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                        ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
                         : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
@@ -342,7 +345,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleQuickExport}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Export Blueprint

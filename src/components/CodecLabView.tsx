@@ -2,11 +2,15 @@ import { useMemo, useState } from 'react';
 import { Copy, Check, AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
 import {
   analyzeSignalQuality,
+  evaluateConservativeRecovery,
   parseRawPulses,
+  parseRawPulsesPreserveZeros,
   rawToProntoHex,
   SAMPLE_IR_SIGNALS,
   toElkSmartFrameSummary,
   toFlipperIrFormat,
+  toIrplusXmlFormat,
+  toLircConfigFormat,
 } from '../utils/irCodec';
 
 export function CodecLabView() {
@@ -17,6 +21,7 @@ export function CodecLabView() {
   const [protocol, setProtocol] = useState<string>(initialSample.protocol);
   const [frequencyHz, setFrequencyHz] = useState(initialSample.frequencyHz);
   const [rawInput, setRawInput] = useState(initialSample.rawPulsesUs.join(' '));
+  const [exportTab, setExportTab] = useState<'flipper' | 'lirc' | 'irplus'>('flipper');
   const [flipperMode, setFlipperMode] = useState<'raw' | 'parsed'>('raw');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -32,7 +37,12 @@ export function CodecLabView() {
     setRawInput(sample.rawPulsesUs.join(' '));
   }
 
-  const pulses = useMemo(() => parseRawPulses(rawInput), [rawInput]);
+  const rawWithZeros = useMemo(() => parseRawPulsesPreserveZeros(rawInput), [rawInput]);
+  const recovery = useMemo(() => evaluateConservativeRecovery(rawWithZeros), [rawWithZeros]);
+  const pulses = useMemo(
+    () => (recovery.state === 'recovered_nec' ? recovery.usablePulses : parseRawPulses(rawInput)),
+    [recovery, rawInput],
+  );
   const qa = useMemo(() => analyzeSignalQuality(pulses, frequencyHz), [pulses, frequencyHz]);
   const prontoHex = useMemo(() => rawToProntoHex(pulses, frequencyHz), [pulses, frequencyHz]);
   const flipperText = useMemo(
@@ -48,6 +58,25 @@ export function CodecLabView() {
       }),
     [signalName, protocol, activeSample.addressHex, activeSample.commandHex, frequencyHz, pulses, flipperMode],
   );
+  const lircText = useMemo(
+    () =>
+      toLircConfigFormat({
+        remoteName: activeSample.brand || 'learned_remote',
+        frequencyHz,
+        buttons: [{ label: signalName || 'KEY_POWER', pulsesUs: pulses, frequencyHz }],
+      }),
+    [activeSample.brand, frequencyHz, signalName, pulses],
+  );
+  const irplusText = useMemo(
+    () =>
+      toIrplusXmlFormat({
+        manufacturer: activeSample.brand || 'Learned',
+        model: activeSample.category,
+        buttons: [{ label: signalName || 'Power', pulsesUs: pulses }],
+      }),
+    [activeSample.brand, activeSample.category, signalName, pulses],
+  );
+  const activeExportText = exportTab === 'flipper' ? flipperText : exportTab === 'lirc' ? lircText : irplusText;
   const elkSummary = useMemo(() => toElkSmartFrameSummary(pulses, frequencyHz), [pulses, frequencyHz]);
 
   // Build SVG waveform path (showing first ~40000us for readable resolution)
@@ -88,7 +117,7 @@ export function CodecLabView() {
           Signal Codec & QA Analyzer
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Convert raw microsecond pulse trains into Pronto Hex, Flipper .ir format, and ElkSmart 64-byte USB bulk framing with automated capture quality diagnostics.
+          Inspect raw pulse trains, verify conservative NEC tail recovery matching capture.py, and preview Pronto Hex, Flipper .ir, LIRC, IRPLUS, and ElkSmart bulk framing.
         </p>
       </div>
 
@@ -101,7 +130,7 @@ export function CodecLabView() {
             onClick={() => loadSample(sample.id)}
             className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors duration-100 whitespace-nowrap cursor-pointer ${
               selectedSampleId === sample.id
-                ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-600 dark:border-sky-600'
+                ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-600 dark:border-teal-600'
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800'
             }`}
           >
@@ -114,7 +143,7 @@ export function CodecLabView() {
       <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
           <span className="text-slate-300">Pulse Envelope Preview (first 48 edges)</span>
-          <span className="text-sky-400 tabular-nums">
+          <span className="text-teal-400 tabular-nums">
             {(frequencyHz / 1000).toFixed(1)} kHz · {pulses.length} edges · {qa.totalDurationMs} ms
           </span>
         </div>
@@ -130,7 +159,7 @@ export function CodecLabView() {
             <g transform="translate(38, 0)">
               <line x1="0" y1="68" x2="760" y2="68" stroke="#1e293b" strokeWidth="1" />
               <line x1="0" y1="16" x2="760" y2="16" stroke="#1e293b" strokeWidth="1" strokeDasharray="4 4" />
-              <path d={waveformPath} fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinejoin="miter" />
+              <path d={waveformPath} fill="none" stroke="#2dd4bf" strokeWidth="2" strokeLinejoin="miter" />
             </g>
           </svg>
         </div>
@@ -178,7 +207,7 @@ export function CodecLabView() {
               rows={5}
               value={rawInput}
               onChange={(e) => setRawInput(e.target.value)}
-              className="w-full px-3 py-2.5 text-xs font-mono leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600"
+              className="w-full px-3 py-2.5 text-xs font-mono leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">{activeSample.notes}</p>
@@ -240,6 +269,33 @@ export function CodecLabView() {
           )}
 
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{qa.recommendation}</p>
+
+          {/* Conservative Capture Recovery (capture.py policy) */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+              <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                Conservative Capture Recovery
+              </span>
+              <span
+                className={`font-mono font-medium whitespace-nowrap ${
+                  recovery.state === 'usable'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : recovery.state === 'recovered_nec'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-red-700 dark:text-red-400'
+                }`}
+              >
+                {recovery.state === 'usable'
+                  ? 'Usable'
+                  : recovery.state === 'recovered_nec'
+                    ? `Recovered NEC (${recovery.usablePulses.length}/${rawWithZeros.length} edges)`
+                    : 'Invalid — re-learn'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              {recovery.reason}
+            </p>
+          </div>
         </section>
       </div>
 
@@ -266,50 +322,72 @@ export function CodecLabView() {
             <p className="font-medium text-slate-700 dark:text-slate-300">
               ElkSmart Bulk Transfer Preview (first 20 bytes)
             </p>
-            <p className="font-mono text-[11px] text-sky-700 dark:text-sky-400 break-all">
+            <p className="font-mono text-[11px] text-teal-700 dark:text-teal-400 break-all">
               {elkSummary.previewHex}
             </p>
           </div>
         </section>
 
         <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-                Flipper .ir Export
-              </h2>
-              <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800" role="tablist" aria-label="Export format preview">
+              {[
+                { id: 'flipper', label: 'Flipper .ir' },
+                { id: 'lirc', label: 'LIRC' },
+                { id: 'irplus', label: 'IRPLUS' },
+              ].map((tab) => (
                 <button
+                  key={tab.id}
                   type="button"
-                  onClick={() => setFlipperMode('raw')}
-                  className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
-                    flipperMode === 'raw' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white' : 'text-slate-500'
+                  role="tab"
+                  aria-selected={exportTab === tab.id}
+                  onClick={() => setExportTab(tab.id as 'flipper' | 'lirc' | 'irplus')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+                    exportTab === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  Raw
+                  {tab.label}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setFlipperMode('parsed')}
-                  className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
-                    flipperMode === 'parsed' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white' : 'text-slate-500'
-                  }`}
-                >
-                  Parsed
-                </button>
-              </div>
+              ))}
             </div>
-            <button
-              type="button"
-              onClick={() => copyText('flipper', flipperText)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              {copiedKey === 'flipper' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedKey === 'flipper' ? 'Copied' : 'Copy'}
-            </button>
+
+            <div className="flex items-center gap-2">
+              {exportTab === 'flipper' && (
+                <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setFlipperMode('raw')}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
+                      flipperMode === 'raw' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white' : 'text-slate-500'
+                    }`}
+                  >
+                    Raw
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFlipperMode('parsed')}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
+                      flipperMode === 'parsed' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white' : 'text-slate-500'
+                    }`}
+                  >
+                    Parsed
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => copyText(exportTab, activeExportText)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {copiedKey === exportTab ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedKey === exportTab ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
           <pre className="p-3.5 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono leading-relaxed text-slate-800 dark:text-slate-200 overflow-x-auto whitespace-pre-wrap break-words max-h-60">
-            {flipperText}
+            {activeExportText}
           </pre>
         </section>
       </div>

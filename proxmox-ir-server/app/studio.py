@@ -64,9 +64,16 @@ def install(app,db,state,save,confirm):
             except (httpx.HTTPError,ValueError,KeyError,IndexError,TypeError):raise HTTPException(502,'No usable layout returned. Retry or enter labels manually.')
     @app.get('/studio/layout/{did}')
     def read(did:str):
+        from app.core.capture import usable
         with db._connect() as c:
             if not c.execute('SELECT 1 FROM devices WHERE id=?',(did,)).fetchone():raise HTTPException(404,'Unknown remote')
-            return {'buttons':[dict(r) for r in c.execute('SELECT b.key_slug AS key,b.label,b.group_name AS [group],b.learned,b.expose_as_google_action AS voice,p.r AS row,p.c AS col FROM buttons b JOIN remote_positions p ON p.button_id=b.id WHERE device_id=? ORDER BY p.r,p.c',(did,))]}
+            out=[]
+            for r in c.execute('SELECT b.key_slug AS key,b.label,b.group_name AS [group],b.learned,b.quality_score,b.raw_pulses_json,b.expose_as_google_action AS voice,p.r AS row,p.c AS col FROM buttons b JOIN remote_positions p ON p.button_id=b.id WHERE device_id=? ORDER BY p.r,p.c',(did,)):
+                raw=json.loads(r['raw_pulses_json'] or '[]')
+                clean=usable(raw) if r['learned'] else []
+                cstate='unlearned' if not r['learned'] else ('invalid' if not clean else ('recovered_nec' if len(clean)!=len(raw) else 'usable'))
+                out.append({'key':r['key'],'label':r['label'],'group':r['group'],'learned':bool(r['learned']),'quality_score':r['quality_score'],'capture_state':cstate,'replayable':bool(r['learned'] and clean),'voice':bool(r['voice']),'row':r['row'],'col':r['col']})
+            return {'buttons':out}
     @app.post('/studio/layout/{did}')
     def store(did:str,v:Layout):
         keys=set();positions=set();names=set()
